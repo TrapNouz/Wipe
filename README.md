@@ -7,8 +7,9 @@ uninstaller, then scans the registry and the disk for leftovers. You review ever
 found, grouped and labelled by confidence, and Wipe removes only what you check. Every
 uninstall is backed up and can be undone from the History screen.
 
-> **Status:** early development. Stage 1 of 6 (scaffold and CI) is done. App detection,
-> uninstalling, the leftover scanner and auto-update are still being built. See
+> **Status:** early development. Stages 1 and 2 of 6 (scaffold, CI, app detection and the
+> apps list) are done. Uninstalling, the leftover scanner and auto-update are still being
+> built. See
 > [CHANGELOG.md](CHANGELOG.md).
 
 ## Features

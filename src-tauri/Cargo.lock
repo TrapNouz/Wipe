@@ -4240,11 +4240,14 @@ dependencies = [
 name = "wipe"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "png",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-process",
+ "walkdir",
  "windows 0.101.0",
  "winreg",
 ]
