@@ -1,0 +1,36 @@
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local environment
+.env
+.env.*
+*.local
+
+# Updater signing keys: NEVER commit the private key.
+# It belongs in GitHub Actions secrets (TAURI_SIGNING_PRIVATE_KEY) and in a safe backup.
+*.key
+!*.key.pub
+.tauri/
+
+# Code-signing certificates
+*.pfx
+*.p12
+*.pem
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.sw?

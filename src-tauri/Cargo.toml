@@ -1,0 +1,32 @@
+[package]
+name = "wipe"
+version = "0.1.0"
+description = "Uninstall Windows apps and remove every trace they leave behind."
+authors = ["TrapNouz"]
+license = "MIT"
+repository = "https://github.com/TrapNouz/Wipe"
+edition = "2024"
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (cargo#8519 on Windows).
+name = "wipe_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-process = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.56.0"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+# Keep the default `panic = "unwind"`: a panic inside one command must not kill the
+# app in the middle of an uninstall.

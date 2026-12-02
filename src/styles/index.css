@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+/* Dark mode follows the data-theme attribute set by useSystemTheme(). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --font-sans: "Inter Variable", -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-label: var(--label);
+  --color-label-2: var(--label-2);
+  --color-label-3: var(--label-3);
+  --color-separator: var(--separator);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-content: var(--content);
+  --color-card: var(--card);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+
+  --radius-card: 14px;
+  --radius-sheet: 20px;
+
+  --shadow-card: 0 0 0 1px var(--hairline), 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05);
+  --shadow-raised: 0 0 0 1px var(--hairline), 0 2px 6px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.1);
+}
+
+:root {
+  color-scheme: light;
+  --accent: #007aff;
+  --accent-fg: #ffffff;
+  --label: rgb(0 0 0 / 0.86);
+  --label-2: rgb(60 60 67 / 0.66);
+  --label-3: rgb(60 60 67 / 0.4);
+  --separator: rgb(60 60 67 / 0.12);
+  --hairline: rgb(0 0 0 / 0.06);
+  --fill: rgb(120 120 128 / 0.08);
+  --fill-2: rgb(120 120 128 / 0.16);
+  --content: rgb(255 255 255 / 0.9);
+  --card: #ffffff;
+  --sidebar: rgb(246 246 248 / 0.35);
+  --window-bg: #ececef;
+  --danger: #ff3b30;
+  --success: #34c759;
+  --warning: #ff9500;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #0a84ff;
+  --label: rgb(255 255 255 / 0.9);
+  --label-2: rgb(235 235 245 / 0.6);
+  --label-3: rgb(235 235 245 / 0.32);
+  --separator: rgb(84 84 88 / 0.5);
+  --hairline: rgb(255 255 255 / 0.07);
+  --fill: rgb(120 120 128 / 0.18);
+  --fill-2: rgb(120 120 128 / 0.3);
+  --content: rgb(28 28 30 / 0.88);
+  --card: #2c2c2e;
+  --sidebar: rgb(30 30 32 / 0.3);
+  --window-bg: #1c1c1e;
+  --danger: #ff453a;
+  --success: #30d158;
+  --warning: #ff9f0a;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* Transparent so the native Mica / blur backdrop shows through the sidebar. */
+html {
+  background: transparent;
+}
+/* No native backdrop (plain browser, or effects unavailable): use a solid window color. */
+html.no-backdrop {
+  background: var(--window-bg);
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  letter-spacing: -0.008em;
+  color: var(--label);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  cursor: default;
+  overflow: hidden;
+}
+
+/* Theme switch: cross-fade the whole window (opacity only). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+/* Thin overlay-style scrollbars. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--fill-2);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
