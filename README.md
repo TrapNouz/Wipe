@@ -7,21 +7,25 @@ uninstaller, then scans the registry and the disk for leftovers. You review ever
 found, grouped and labelled by confidence, and Wipe removes only what you check. Every
 uninstall is backed up and can be undone from the History screen.
 
-> **Status:** early development. Stages 1 to 3 of 6 (scaffold, CI, app detection, the
-> apps list, uninstalling and History) are done. The leftover scanner and auto-update are
+> **Status:** early development. Stages 1 to 4 of 6 (scaffold, CI, app detection, the
+> apps list, uninstalling, History and the leftover scanner) are done. Auto-update is
 > still being built. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
 - **Finds everything:** registry uninstall entries (64-bit, 32-bit and per-user), Store
   apps, and portable apps in Program Files and `%LOCALAPPDATA%`.
-- **Cleans thoroughly:** registry keys, files and folders, services, scheduled tasks,
-  startup entries and firewall rules left by the app.
+- **Cleans thoroughly:** after the app's own uninstaller, Wipe looks for what it left in
+  Program Files, ProgramData, AppData, the registry (`HKCU` and `HKLM\SOFTWARE`) and Start
+  Menu and Desktop shortcuts. Services, scheduled tasks and firewall rules are not
+  scanned yet.
 - **Safe by design:**
-  - Leftovers are matched by exact name, publisher, install folder or product GUID,
-    never by loose text matches on short or common words.
-  - Each item is labelled **Safe**, **Likely** or **Risky**. Only Safe items are
-    checked by default, and Risky items need an extra confirmation.
+  - Leftovers are matched by install folder, exact app name or publisher-and-app name.
+    Partial matches on short, common or shared names are never made.
+  - Each item is labelled **Safe**, **Likely** or **Risky**. Safe and Likely items are
+    checked by default. Risky items (similar names, a vendor's whole folder, anything in
+    your own folders) start unchecked and need an extra confirmation.
+  - Files in use by a running program are skipped, never half deleted.
   - `C:\Windows`, `HKLM\SYSTEM` and Microsoft/Windows component keys are never touched,
     and neither is anything another installed app still uses.
   - A System Restore point and a backup (`.reg` files plus a zip) are made before
@@ -85,7 +89,7 @@ ask for administrator rights.
 | `npm run lint` | ESLint |
 | `npm run build` | Type-check and build the frontend |
 | `cargo test` (in `src-tauri/`) | Rust unit tests |
-| `cargo test -- --ignored --test-threads=1` (in `src-tauri/`) | Also run the tests that touch this machine: app detection, a full uninstall of throwaway HKCU entries, and System Restore |
+| `cargo test -- --ignored --test-threads=1` (in `src-tauri/`) | Also run the tests that touch this machine: app detection, a full uninstall of throwaway HKCU entries, a leftover scan and cleanup of throwaway AppData folders and HKCU keys, and System Restore |
 | `cargo clippy --all-targets` (in `src-tauri/`) | Rust lints |
 
 CI runs lint, build, Clippy and tests on every push and pull request.

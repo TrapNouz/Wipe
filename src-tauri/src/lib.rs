@@ -3,6 +3,7 @@ mod apps;
 mod clean;
 mod commands;
 mod paths;
+mod scan;
 mod settings;
 mod system;
 mod time;
@@ -17,6 +18,7 @@ pub fn run() {
         .manage(apps::state::AppsState::default())
         .manage(settings::SettingsState::load())
         .manage(uninstall::UninstallControl::default())
+        .manage(scan::ScanState::default())
         .setup(|app| {
             let window = app
                 .get_webview_window("main")
@@ -34,6 +36,9 @@ pub fn run() {
             commands::uninstall::uninstall_stop_waiting,
             commands::uninstall::uninstall_recheck,
             commands::uninstall::remove_leftover_entry,
+            commands::scan::scan_leftovers,
+            commands::scan::clean_leftovers,
+            commands::scan::reveal_leftover,
             commands::history::history_list,
             commands::history::history_undo,
             commands::history::history_reveal,

@@ -39,11 +39,11 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        initial={{ opacity: 0, scale: 0.92, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0, transition: spring.gentle }}
+        // Width is animated, so a sheet that grows (such as the leftover review) springs open.
+        initial={{ opacity: 0, scale: 0.92, y: 12, width }}
+        animate={{ opacity: 1, scale: 1, y: 0, width, transition: spring.gentle }}
         exit={{ opacity: 0, scale: 0.96, y: 6, transition: spring.snappy }}
-        style={{ width }}
-        className="relative max-h-full overflow-y-auto rounded-(--radius-sheet) bg-card p-6 shadow-(--shadow-raised)"
+        className="relative max-h-full max-w-full overflow-y-auto rounded-(--radius-sheet) bg-card p-6 shadow-(--shadow-raised)"
       >
         {children}
       </motion.div>

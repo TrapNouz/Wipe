@@ -60,10 +60,10 @@ export function HistoryPage() {
 function badge(e: HistoryEntry): { label: string; tone: Tone } {
   if (e.undoneAt) return { label: "Undone", tone: "neutral" };
   if (e.dryRun) return { label: "Dry run", tone: "neutral" };
-  if (e.items.some((i) => i.removed && i.kind === "registryKey")) return { label: "Entry removed", tone: "success" };
+  if (e.uninstaller.status === "removed") return { label: "Uninstalled", tone: "success" };
+  // An app that left its entry behind, removed by Wipe afterwards.
+  if (e.items.some((i) => i.removed && i.kind === "registryKey")) return { label: "Removed", tone: "success" };
   switch (e.uninstaller.status) {
-    case "removed":
-      return { label: "Uninstalled", tone: "success" };
     case "stillInstalled":
       return { label: "Still installed", tone: "warning" };
     case "entryLeftBehind":

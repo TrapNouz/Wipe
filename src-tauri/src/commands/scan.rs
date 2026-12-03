@@ -1,0 +1,130 @@
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+
+use tauri::State;
+use tauri::async_runtime::spawn_blocking;
+
+use crate::apps::detect;
+use crate::apps::state::AppsState;
+use crate::clean::regkey::KeyPath;
+use crate::clean::session::Session;
+use crate::scan::{self, CleanReport, Finding, FindingKind, ScanState};
+use crate::uninstall::UninstallControl;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Look for what an uninstalled app left behind. The app list is detected again first,
+/// so anything another app installed in the meantime is protected too.
+#[tauri::command]
+pub async fn scan_leftovers(
+    session_id: String,
+    apps: State<'_, AppsState>,
+    scans: State<'_, ScanState>,
+) -> Result<Vec<Finding>, String> {
+    let apps = apps.inner().clone();
+    let scans = scans.inner().clone();
+    spawn_blocking(move || {
+        let session = Session::load(&session_id)?;
+        if !scan::can_scan(&session) {
+            return Err("Wipe looks for leftovers only after an app is uninstalled".into());
+        }
+        let installed = detect::detect_all();
+        apps.set_apps(&installed);
+        let findings = scan::scan(&session, &installed);
+        scans.put(&session_id, findings.clone());
+        Ok(findings)
+    })
+    .await
+    .map_err(|e| format!("The leftover scan stopped unexpectedly: {e}"))?
+}
+
+/// Remove the chosen leftovers (by id, from the last scan). Risky ones must also be
+/// listed in `confirmed`.
+#[tauri::command]
+pub async fn clean_leftovers(
+    session_id: String,
+    ids: Vec<String>,
+    confirmed: Vec<String>,
+    apps: State<'_, AppsState>,
+    scans: State<'_, ScanState>,
+    control: State<'_, UninstallControl>,
+) -> Result<CleanReport, String> {
+    let findings = scans
+        .get(&session_id)
+        .ok_or("Scan again: Wipe no longer has this list of leftovers")?;
+    let installed = apps.all();
+    let scans = scans.inner().clone();
+    let busy = control.start()?;
+    spawn_blocking(move || {
+        let _busy = busy;
+        let session = Session::load(&session_id)?;
+        let report = scan::clean(session, &findings, &ids, &confirmed, &installed)?;
+        scans.forget(&session_id);
+        Ok(report)
+    })
+    .await
+    .map_err(|e| format!("Cleaning stopped unexpectedly: {e}"))?
+}
+
+/// Show a leftover: File Explorer for files and folders, Registry Editor for keys.
+#[tauri::command]
+pub fn reveal_leftover(
+    session_id: String,
+    id: String,
+    scans: State<'_, ScanState>,
+) -> Result<(), String> {
+    let finding = scans
+        .get(&session_id)
+        .and_then(|all| all.into_iter().find(|f| f.id == id))
+        .ok_or("Scan again: Wipe no longer has this leftover")?;
+    match finding.kind {
+        FindingKind::RegistryKey => open_registry_editor(&finding.target),
+        FindingKind::Folder | FindingKind::Shortcut => open_explorer(Path::new(&finding.target)),
+    }
+}
+
+fn windows_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
+fn open_explorer(path: &Path) -> Result<(), String> {
+    let mut command = std::process::Command::new(windows_dir().join("explorer.exe"));
+    if path.exists() {
+        // `/select,` needs the path in the same argument, quoted as one.
+        command.raw_arg(format!("/select,\"{}\"", path.display()));
+    } else {
+        command.arg(path.parent().unwrap_or(path));
+    }
+    command
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open File Explorer: {e}"))
+}
+
+/// Registry Editor opens at the key it last showed, which it reads from its own
+/// `LastKey` setting. Wipe sets that, then starts it.
+fn open_registry_editor(key: &str) -> Result<(), String> {
+    let key = KeyPath::parse(key).ok_or("Invalid key path")?;
+    let hive = if key.hive == "HKLM" {
+        "HKEY_LOCAL_MACHINE"
+    } else {
+        "HKEY_CURRENT_USER"
+    };
+    let (settings, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit")
+        .map_err(|e| format!("Could not prepare Registry Editor: {e}"))?;
+    settings
+        .set_value("LastKey", &format!(r"Computer\{hive}\{}", key.sub))
+        .map_err(|e| format!("Could not prepare Registry Editor: {e}"))?;
+    // `start` goes through the shell, which shows the UAC prompt Registry Editor needs
+    // when Wipe itself is not elevated.
+    std::process::Command::new(windows_dir().join(r"System32\cmd.exe"))
+        .args(["/c", "start", "", "regedit.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open Registry Editor: {e}"))
+}

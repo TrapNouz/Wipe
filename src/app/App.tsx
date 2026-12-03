@@ -8,6 +8,7 @@ import { inTauri, ipc } from "../lib/ipc";
 import { pageVariants } from "../lib/motion";
 import { useSystemTheme } from "../lib/theme";
 import { useSettings } from "../lib/settings";
+import { NavigateContext } from "./navigation";
 import { spring } from "../lib/motion";
 import { Page } from "./pages";
 import type { Route } from "./routes";
@@ -64,7 +65,9 @@ export default function App() {
               exit="exit"
               className="absolute inset-0 overflow-y-auto"
             >
-              <Page route={route} />
+              <NavigateContext.Provider value={setRoute}>
+                <Page route={route} />
+              </NavigateContext.Provider>
             </motion.div>
           </AnimatePresence>
         </div>

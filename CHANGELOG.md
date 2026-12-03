@@ -39,3 +39,21 @@ All notable changes to Wipe are listed here. The format follows
   Microsoft or shared keys, hive or vendor roots, system folders, or anything another
   installed app uses; user folders need a Risky confirmation. Every deletion is backed
   up and logged to `%APPDATA%\Wipe\logs`.
+- Leftover scan after each uninstall: the install folder, folders named after the app or
+  its publisher in Program Files, ProgramData, AppData and your own folders, settings
+  keys in `HKCU` and `HKLM\SOFTWARE`, the app's leftover entry, broken Start Menu and
+  Desktop shortcuts, and a Store app's data folder.
+- Review screen grouped into Safe, Likely and Risky. Safe and Likely start checked;
+  checking a Risky item asks first. Each row shows the path, size, why Wipe thinks it
+  belonged to the app, and a button to show it in File Explorer or Registry Editor.
+- Cleanup asks first when more than 2 GB would be backed up, and ends with a summary of
+  the space freed and anything not removed, with the reason.
+- Dry run also scans and reviews, then simulates the removal.
+- Safety rules: a vendor's folder or key is refused while anything else from that vendor
+  is installed; anything named after another installed app, Microsoft or Windows folders,
+  and Wipe's own data are never removed; files in use are skipped before anything is
+  deleted.
+
+### Changed
+
+- Undo in History also restores items whose removal failed part way.

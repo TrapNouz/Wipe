@@ -76,6 +76,7 @@ export interface Session {
   source: AppSource;
   icon: string | null;
   installLocation: string | null;
+  locationInferred: boolean;
   registryKeys: string[];
   startedAt: number;
   finishedAt: number | null;
@@ -105,6 +106,32 @@ export interface HistoryEntry extends Session {
 export interface UndoResult {
   session: Session;
   report: { restored: number; skippedFiles: number; errors: string[] };
+}
+
+/** Mirrors `scan::Tier`: how sure Wipe is that a leftover belonged to the app. */
+export type Tier = "safe" | "likely" | "risky";
+
+export type FindingKind = "folder" | "shortcut" | "registryKey";
+
+/** Mirrors `scan::Finding`: one leftover in the review. */
+export interface Finding {
+  id: string;
+  kind: FindingKind;
+  target: string;
+  tier: Tier;
+  reason: string;
+  sizeBytes: number;
+  /** In the user's own folders (Documents, Pictures…). Always Risky. */
+  userData: boolean;
+}
+
+/** Mirrors `scan::CleanReport`. */
+export interface CleanReport {
+  session: Session;
+  removed: number;
+  alreadyGone: number;
+  freedBytes: number;
+  notRemoved: { target: string; kind: FindingKind; reason: string }[];
 }
 
 /** Mirrors `settings::Settings`. */
@@ -155,6 +182,20 @@ export const ipc = {
     useMock
       ? (await mock()).mockRemoveEntry(appId, sessionId)
       : invoke<Session>("remove_leftover_entry", { appId, sessionId }),
+
+  /** Look for what an uninstalled app left behind. */
+  scanLeftovers: async (sessionId: string): Promise<Finding[]> =>
+    useMock ? (await mock()).mockScan(sessionId) : invoke<Finding[]>("scan_leftovers", { sessionId }),
+
+  /** Remove chosen leftovers by id. Risky ones must also be in `confirmed`. */
+  cleanLeftovers: async (sessionId: string, ids: string[], confirmed: string[]): Promise<CleanReport> =>
+    useMock
+      ? (await mock()).mockClean(sessionId, ids, confirmed)
+      : invoke<CleanReport>("clean_leftovers", { sessionId, ids, confirmed }),
+
+  /** Show a leftover in File Explorer, or a key in Registry Editor. */
+  revealLeftover: async (sessionId: string, id: string): Promise<void> =>
+    useMock ? undefined : invoke<void>("reveal_leftover", { sessionId, id }),
 
   historyList: async (): Promise<HistoryEntry[]> =>
     useMock ? (await mock()).mockHistory() : invoke<HistoryEntry[]>("history_list"),

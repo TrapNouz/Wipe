@@ -2,5 +2,6 @@
 
 pub mod apps;
 pub mod history;
+pub mod scan;
 pub mod settings;
 pub mod uninstall;

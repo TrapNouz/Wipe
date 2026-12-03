@@ -88,6 +88,9 @@ pub struct Session {
     /// Data URL, so History can show the icon after the app is gone.
     pub icon: Option<String>,
     pub install_location: Option<PathBuf>,
+    /// True when `install_location` was guessed, not recorded by the installer.
+    #[serde(default)]
+    pub location_inferred: bool,
     /// The app's uninstall entries when the session started.
     pub registry_keys: Vec<String>,
     #[serde(default)]
@@ -126,6 +129,7 @@ impl Session {
             source: app.source,
             icon,
             install_location: app.install_location.clone(),
+            location_inferred: app.location_inferred,
             registry_keys: app.registry_keys.clone(),
             package_full_name: app.package_full_name.clone(),
             package_family_name: app.package_family_name.clone(),

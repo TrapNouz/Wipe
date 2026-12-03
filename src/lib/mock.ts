@@ -2,7 +2,17 @@
  * Sample data for `npm run dev` in a plain browser (no Tauri backend). Never bundled
  * into release builds: ipc.ts only imports it when import.meta.env.DEV is true.
  */
-import type { HistoryEntry, InstalledApp, Session, Settings, SizeUpdate, UndoResult, UninstallProgress } from "./ipc";
+import type {
+  CleanReport,
+  Finding,
+  HistoryEntry,
+  InstalledApp,
+  Session,
+  Settings,
+  SizeUpdate,
+  UndoResult,
+  UninstallProgress,
+} from "./ipc";
 
 const names: [string, string | null, InstalledApp["source"]][] = [
   ["Aurora Notes", "Northwind Labs", "desktop"],
@@ -103,6 +113,7 @@ export async function mockUninstall(id: string, onProgress: (p: UninstallProgres
     source,
     icon: null,
     installLocation: `C:\\Program Files\\${name}`,
+    locationInferred: false,
     registryKeys: [`HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${name}`],
     startedAt: Math.floor(Date.now() / 1000),
     finishedAt: null,
@@ -177,4 +188,120 @@ export async function mockUndo(id: string): Promise<UndoResult> {
   s.items.forEach((i) => (i.restored = i.removed));
   s.undoneAt = Math.floor(Date.now() / 1000);
   return { session: structuredClone(s), report: { restored: s.items.length, skippedFiles: 0, errors: [] } };
+}
+
+const scans = new Map<string, Finding[]>();
+const possessive = (name: string) => (name.endsWith("s") ? `${name}'` : `${name}'s`);
+
+/** A plausible set of leftovers: each tier, one in Documents, and a large folder. */
+export async function mockScan(sessionId: string): Promise<Finding[]> {
+  await sleep(1400);
+  const s = sessions.find((x) => x.id === sessionId);
+  if (!s) throw new Error("This History entry no longer exists");
+  const app = s.appName;
+  const pub = s.publisher ?? "its publisher";
+  const user = "C:\\Users\\Alex";
+  const rows: Omit<Finding, "id">[] = [
+    {
+      kind: "folder",
+      target: `C:\\Program Files\\${app}`,
+      tier: "safe",
+      reason: `The folder ${app} was installed in`,
+      sizeBytes: 48_200_000,
+      userData: false,
+    },
+    {
+      kind: "registryKey",
+      target: `HKCU\\SOFTWARE\\${pub}\\${app}`,
+      tier: "safe",
+      reason: `${possessive(app)} settings key under ${pub}`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
+      kind: "shortcut",
+      target: `${user}\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\${app}.lnk`,
+      tier: "safe",
+      reason: "Shortcut to a file that no longer exists",
+      sizeBytes: 2_100,
+      userData: false,
+    },
+    {
+      kind: "folder",
+      target: `${user}\\AppData\\Roaming\\${app}`,
+      tier: "likely",
+      reason: `Named after ${app}, in AppData\\Roaming`,
+      sizeBytes: 3_400_000,
+      userData: false,
+    },
+    {
+      kind: "folder",
+      target: `${user}\\AppData\\Local\\${app}\\Cache`,
+      tier: "likely",
+      reason: `Named after ${app}, in AppData\\Local`,
+      sizeBytes: app.length % 2 ? 2_600_000_000 : 412_000_000,
+      userData: false,
+    },
+    {
+      kind: "registryKey",
+      target: `HKLM\\SOFTWARE\\WOW6432Node\\${app}`,
+      tier: "likely",
+      reason: `Settings key named after ${app}`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
+      kind: "folder",
+      target: `${user}\\Documents\\${app}`,
+      tier: "risky",
+      reason: `Named after ${app}, in Documents`,
+      sizeBytes: 12_500_000,
+      userData: true,
+    },
+    {
+      kind: "folder",
+      target: `${user}\\AppData\\Local\\${pub}`,
+      tier: "risky",
+      reason: `${possessive(pub)} folder in AppData\\Local. Nothing else from them is installed`,
+      sizeBytes: 900_000,
+      userData: false,
+    },
+  ];
+  const findings = rows.map((r, i) => ({ ...r, id: `f${i + 1}` }));
+  scans.set(sessionId, findings);
+  return findings;
+}
+
+export async function mockClean(sessionId: string, ids: string[], confirmed: string[]): Promise<CleanReport> {
+  const s = sessions.find((x) => x.id === sessionId);
+  const findings = scans.get(sessionId);
+  if (!s || !findings) throw new Error("Scan again: Wipe no longer has this list of leftovers");
+  await sleep(500 + ids.length * 220);
+  let removed = 0;
+  let alreadyGone = 0;
+  let freedBytes = 0;
+  const notRemoved: CleanReport["notRemoved"] = [];
+  for (const f of findings.filter((x) => ids.includes(x.id))) {
+    if (f.tier === "risky" && !confirmed.includes(f.id)) {
+      notRemoved.push({ target: f.target, kind: f.kind, reason: "Risky items need your confirmation" });
+    } else if (f.kind === "shortcut" && s.appName.length % 3 === 0) {
+      alreadyGone++;
+    } else if (f.target.endsWith("Cache")) {
+      notRemoved.push({ target: f.target, kind: f.kind, reason: "In use by a running program (cache.db)" });
+    } else {
+      removed++;
+      freedBytes += f.sizeBytes;
+      s.items.push({
+        kind: f.kind === "registryKey" ? "registryKey" : f.kind === "shortcut" ? "file" : "folder",
+        target: f.target,
+        backup: s.dryRun ? null : `files\\${s.items.length + 1}.zip`,
+        sizeBytes: f.sizeBytes,
+        removed: !s.dryRun,
+        restored: false,
+        error: null,
+      });
+    }
+  }
+  scans.delete(sessionId);
+  return { session: structuredClone(s), removed, alreadyGone, freedBytes, notRemoved };
 }

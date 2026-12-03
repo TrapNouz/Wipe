@@ -27,7 +27,7 @@ const COMPANY_SUFFIXES: &[&str] = &[
     "limited",
 ];
 
-fn normalize_publisher(s: &str) -> String {
+pub fn normalize_publisher(s: &str) -> String {
     let words: Vec<String> = normalize(s)
         .split(' ')
         .filter(|w| !COMPANY_SUFFIXES.contains(w))

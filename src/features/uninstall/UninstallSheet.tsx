@@ -1,30 +1,66 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ipc, type InstalledApp, type Session, type UninstallPhase } from "../../lib/ipc";
+import { ipc, type CleanReport, type Finding, type InstalledApp, type Session, type UninstallPhase } from "../../lib/ipc";
+import { formatBytes, pluralize } from "../../lib/format";
+import { useNavigate } from "../../app/navigation";
 import { spring } from "../../lib/motion";
 import { useSettings } from "../../lib/settings";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { AlertIcon, CheckIcon, ShieldIcon } from "../../components/icons";
 import { AppIcon } from "../apps/AppIcon";
-import { canRemoveEntry, outcome, restorePointLine, toneClass } from "./copy";
+import { canRemoveEntry, canScan, outcome, restorePointLine, toneClass } from "./copy";
+import { CleanSummary } from "./CleanSummary";
+import { LeftoverReview } from "./LeftoverReview";
 
-type Stage = "confirm" | "running" | "result";
+type Stage = "confirm" | "running" | "scanning" | "review" | "cleaning" | "summary" | "result";
 
 /** Show "Stop waiting" once the uninstaller has been open this long. */
 const STOP_WAITING_AFTER_MS = 8000;
 
 /**
- * Confirm, run and summarize one uninstall. `onClose(changed)` tells the caller whether
- * the app list should be refreshed.
+ * Confirm, run and summarize one uninstall, then look for leftovers and let the user
+ * review and remove them. `onClose(changed)` tells the caller whether the app list
+ * should be refreshed.
  */
 export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (changed: boolean) => void }) {
   const { settings } = useSettings();
+  const navigate = useNavigate();
   const [stage, setStage] = useState<Stage>("confirm");
   const [phase, setPhase] = useState<UninstallPhase | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [findings, setFindings] = useState<Finding[]>([]);
+  /** Set once the leftover scan has run (or failed): what to say about it. */
+  const [scanNote, setScanNote] = useState<string | null>(null);
+  const [cleanError, setCleanError] = useState<string | null>(null);
+  const [report, setReport] = useState<CleanReport | null>(null);
+
+  /** Once the app is gone, look for what it left behind. */
+  const afterUninstall = (s: Session) => {
+    setSession(s);
+    if (!canScan(s)) {
+      setStage("result");
+      return;
+    }
+    setStage("scanning");
+    ipc
+      .scanLeftovers(s.id)
+      .then((found) => {
+        setFindings(found);
+        if (found.length > 0) {
+          setStage("review");
+        } else {
+          setScanNote("Wipe found no leftovers.");
+          setStage("result");
+        }
+      })
+      .catch((e: unknown) => {
+        setScanNote(`Wipe couldn't look for leftovers: ${String(e)}`);
+        setStage("result");
+      });
+  };
 
   const start = () => {
     setStage("running");
@@ -34,30 +70,46 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
         setPhase(p.phase);
         setSession(p.session);
       })
-      .then((s) => {
-        setSession(s);
-        setStage("result");
-      })
+      .then(afterUninstall)
       .catch((e: unknown) => {
         setError(String(e));
         setStage("result");
       });
   };
 
-  const act = (fn: () => Promise<Session>) => {
+  const act = (fn: () => Promise<Session>, then: (s: Session) => void = setSession) => {
     setWorking(true);
     setError(null);
     fn()
-      .then(setSession)
+      .then(then)
       .catch((e: unknown) => setError(String(e)))
       .finally(() => setWorking(false));
   };
 
+  const clean = (ids: string[], confirmed: string[]) => {
+    if (!session) return;
+    setStage("cleaning");
+    setCleanError(null);
+    ipc
+      .cleanLeftovers(session.id, ids, confirmed)
+      .then((r) => {
+        setReport(r);
+        setSession(r.session);
+        setStage("summary");
+      })
+      .catch((e: unknown) => {
+        setCleanError(String(e));
+        setStage("review");
+      });
+  };
+
   const changed = session !== null && !session.dryRun;
-  const dismiss = stage === "running" ? undefined : () => onClose(changed);
+  const busy = stage === "running" || stage === "scanning" || stage === "cleaning";
+  const dismiss = busy ? undefined : () => onClose(changed);
+  const wide = stage === "review" || stage === "cleaning" || stage === "summary";
 
   return (
-    <Sheet label={`Uninstall ${app.name}`} onDismiss={dismiss}>
+    <Sheet label={`Uninstall ${app.name}`} onDismiss={dismiss} width={wide ? 580 : 400}>
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.div
           key={stage}
@@ -86,14 +138,57 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
               }
             />
           )}
+          {stage === "scanning" && session && (
+            <Working app={app} title={outcome(session).title} detail="Looking for leftovers…" />
+          )}
+          {stage === "review" && session && (
+            <>
+              <ReviewHeader app={app} session={session} findings={findings} />
+              <LeftoverReview
+                sessionId={session.id}
+                findings={findings}
+                dryRun={session.dryRun}
+                error={cleanError}
+                onKeep={() => {
+                  setScanNote("You kept the leftovers.");
+                  setStage("result");
+                }}
+                onClean={clean}
+              />
+            </>
+          )}
+          {stage === "cleaning" && session && (
+            <Working
+              app={app}
+              title={session.dryRun ? "Simulating removal" : "Removing leftovers"}
+              detail={session.dryRun ? "Measuring what would be removed…" : "Backing up, then removing…"}
+            />
+          )}
+          {stage === "summary" && report && (
+            <CleanSummary
+              report={report}
+              onHistory={() => {
+                onClose(changed);
+                navigate("history");
+              }}
+              onDone={() => onClose(changed)}
+            />
+          )}
           {stage === "result" && (
             <Result
               app={app}
               session={session}
               error={error}
+              note={scanNote}
               working={working}
               onRemoveEntry={() => act(() => ipc.removeLeftoverEntry(app.id, session?.id ?? null))}
-              onRecheck={() => session && act(() => ipc.recheck(session.id))}
+              onRecheck={() =>
+                session &&
+                act(
+                  () => ipc.recheck(session.id),
+                  (s) => (canScan(s) ? afterUninstall(s) : setSession(s)),
+                )
+              }
               onDone={() => onClose(changed)}
             />
           )}
@@ -263,10 +358,38 @@ function StepMark({ state }: { state: "done" | "active" | "pending" }) {
   );
 }
 
+/** A step that takes a moment: scanning or cleaning. */
+function Working({ app, title, detail }: { app: InstalledApp; title: string; detail: string }) {
+  return (
+    <Header app={app} title={title}>
+      <p className="mt-3 flex items-center justify-center gap-2.5 text-[13px] text-label-2">
+        <StepMark state="active" />
+        {detail}
+      </p>
+    </Header>
+  );
+}
+
+function ReviewHeader({ app, session, findings }: { app: InstalledApp; session: Session; findings: Finding[] }) {
+  const bytes = findings.reduce((sum, f) => sum + f.sizeBytes, 0);
+  return (
+    <div className="mb-4 flex items-center gap-3">
+      <AppIcon app={app} size={44} />
+      <div className="min-w-0">
+        <h2 className="truncate text-[16px] font-bold tracking-[-0.02em]">{outcome(session).title}</h2>
+        <p className="mt-0.5 text-[12.5px] text-label-2">
+          Wipe found {pluralize(findings.length, "leftover")} ({formatBytes(bytes)}). Choose what to remove.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function Result({
   app,
   session,
   error,
+  note,
   working,
   onRemoveEntry,
   onRecheck,
@@ -275,6 +398,8 @@ function Result({
   app: InstalledApp;
   session: Session | null;
   error: string | null;
+  /** What happened with the leftover scan, once it ran. */
+  note: string | null;
   working: boolean;
   onRemoveEntry: () => void;
   onRecheck: () => void;
@@ -316,10 +441,12 @@ function Result({
           {restorePointLine(session.restorePoint)}
         </p>
       )}
+      {note && <p className="mt-2 text-center text-[12.5px] text-label-2">{note}</p>}
       {error && <p className="mt-3 rounded-[10px] bg-fill px-3 py-2 text-[12px] text-danger select-text">{error}</p>}
 
       <div className="mt-6 flex gap-2.5">
-        {session && canRemoveEntry(session) && (
+        {/* After a scan, a leftover entry was offered in the review instead. */}
+        {session && note === null && canRemoveEntry(session) && (
           <Button wide onClick={onRemoveEntry} disabled={working}>
             Remove leftover entry
           </Button>

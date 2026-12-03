@@ -58,6 +58,12 @@ export function restorePointLine(rp: RestorePoint): string {
   }
 }
 
+/** Mirrors `scan::can_scan`: leftovers are looked for only once the app is gone. */
+export function canScan(s: Session): boolean {
+  const done = ["removed", "entryLeftBehind", "uninstallerMissing", "dryRun"].includes(s.uninstaller.status);
+  return done && s.undoneAt === null;
+}
+
 /** Whether Wipe may offer to remove the entry the app left behind. */
 export function canRemoveEntry(s: Session): boolean {
   const leftover = s.uninstaller.status === "entryLeftBehind" || s.uninstaller.status === "uninstallerMissing";

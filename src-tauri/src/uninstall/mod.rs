@@ -428,6 +428,7 @@ mod tests {
             source: app.source,
             icon: None,
             install_location: app.install_location.clone(),
+            location_inferred: false,
             registry_keys: app.registry_keys.clone(),
             package_full_name: None,
             package_family_name: None,

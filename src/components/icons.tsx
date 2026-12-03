@@ -173,3 +173,36 @@ export const ShieldIcon = (p: IconProps) => (
     <path d="M9 12l2 2 4-4" />
   </Icon>
 );
+
+export const ChevronIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9 6l6 6-6 6" />
+  </Icon>
+);
+
+/** A registry key. */
+export const KeyIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="8" cy="15" r="4" />
+    <path d="M10.8 12.2L19 4" />
+    <path d="M16 7l2.5 2.5" />
+    <path d="M13.5 9.5L15.5 11.5" />
+  </Icon>
+);
+
+/** A shortcut (.lnk). */
+export const ShortcutIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="16" height="16" rx="3.5" />
+    <path d="M10 14l5-5" />
+    <path d="M11 9h4v4" />
+  </Icon>
+);
+
+/** Show the item where it lives (File Explorer or Registry Editor). */
+export const RevealIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="11" cy="11" r="6" />
+    <path d="M20 20l-4.2-4.2" />
+  </Icon>
+);

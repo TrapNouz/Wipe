@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use walkdir::WalkDir;
 
 use super::backup;
 use super::guard::{Guard, Target};
@@ -37,6 +38,13 @@ impl<'a> Remover<'a> {
 
         if let Err(reason) = self.guard.check(target, allow_user_data) {
             audit(&id, "refused", &shown, Err(&reason))?;
+            return Err(reason);
+        }
+        if let Target::Path(path) = target
+            && let Some(file) = file_in_use(path)
+        {
+            let reason = format!("In use by a running program ({})", file.display());
+            audit(&id, "skipped", &shown, Err(&reason))?;
             return Err(reason);
         }
 
@@ -98,6 +106,28 @@ impl<'a> Remover<'a> {
     }
 }
 
+/// Windows' "another program has this file open" error.
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// The first file under `path` that a running program has open, if any. Checked before
+/// anything is backed up or deleted, so a folder is not left half removed.
+fn file_in_use(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::fs::OpenOptionsExt;
+    WalkDir::new(path)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+        .find(|e| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(e.path())
+                .is_err_and(|err| err.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+        })
+        .map(walkdir::DirEntry::into_path)
+}
+
 fn delete(target: &Target) -> Result<(), String> {
     match target {
         Target::RegistryKey(raw) => KeyPath::parse(raw)
@@ -123,13 +153,15 @@ pub struct UndoReport {
     pub errors: Vec<String>,
 }
 
-/// Put back everything the session removed, newest first.
+/// Put back everything the session removed, newest first. Items whose deletion failed
+/// part way are restored too: unzipping never overwrites, so only the missing files
+/// come back.
 pub fn undo(session: &mut Session) -> Result<UndoReport, String> {
     let mut report = UndoReport::default();
     let dir = session.dir();
     let id = session.id.clone();
     for item in session.items.iter_mut().rev() {
-        if !item.removed || item.restored {
+        if item.restored || (!item.removed && item.error.is_none()) {
             continue;
         }
         let Some(rel) = &item.backup else {
