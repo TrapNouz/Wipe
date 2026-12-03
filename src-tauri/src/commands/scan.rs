@@ -19,6 +19,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[tauri::command]
 pub async fn scan_leftovers(
     session_id: String,
+    deep: bool,
     on_progress: Channel<ScanProgress>,
     apps: State<'_, AppsState>,
     scans: State<'_, ScanState>,
@@ -33,7 +34,7 @@ pub async fn scan_leftovers(
         let installed = detect::detect_all();
         apps.set_apps(&installed);
         // A closed window just drops the updates; the scan itself carries on.
-        let findings = scan::scan_reporting(&session, &installed, move |p| {
+        let findings = scan::scan_reporting(&session, &installed, deep, move |p| {
             let _ = on_progress.send(p);
         });
         scans.put(&session_id, findings.clone());
@@ -71,7 +72,8 @@ pub async fn clean_leftovers(
     .map_err(|e| format!("Cleaning stopped unexpectedly: {e}"))?
 }
 
-/// Show a leftover: File Explorer for files and folders, Registry Editor for keys.
+/// Show a leftover: File Explorer for files and folders, Registry Editor for keys and
+/// values, the Services, Task Scheduler or Firewall console for the rest.
 #[tauri::command]
 pub fn reveal_leftover(
     session_id: String,
@@ -83,9 +85,25 @@ pub fn reveal_leftover(
         .and_then(|all| all.into_iter().find(|f| f.id == id))
         .ok_or("Scan again: Wipe no longer has this leftover")?;
     match finding.kind {
-        FindingKind::RegistryKey => open_registry_editor(&finding.target),
+        FindingKind::RegistryKey | FindingKind::RegistryValue => {
+            open_registry_editor(&finding.target)
+        }
         FindingKind::Folder | FindingKind::Shortcut => open_explorer(Path::new(&finding.target)),
+        FindingKind::Service => open_console("services.msc"),
+        FindingKind::Task => open_console("taskschd.msc"),
+        FindingKind::FirewallRule => open_console("wf.msc"),
     }
+}
+
+/// A management console. `start` goes through the shell, which shows the UAC prompt
+/// these consoles need when Wipe itself is not elevated.
+fn open_console(name: &str) -> Result<(), String> {
+    std::process::Command::new(windows_dir().join(r"System32\cmd.exe"))
+        .args(["/c", "start", "", name])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open {name}: {e}"))
 }
 
 fn windows_dir() -> PathBuf {

@@ -59,8 +59,10 @@ export type UninstallStatus =
   | "failed";
 
 export interface RemovedItem {
-  kind: "registryKey" | "file" | "folder";
+  kind: "registryKey" | "registryValue" | "file" | "folder" | "service" | "task" | "firewallRule";
   target: string;
+  /** A readable name when the target is not one (a value's name, a rule's name). */
+  label: string | null;
   backup: string | null;
   sizeBytes: number;
   removed: boolean;
@@ -113,7 +115,14 @@ export interface UndoResult {
 /** Mirrors `scan::Tier`: how sure Wipe is that a leftover belonged to the app. */
 export type Tier = "safe" | "likely" | "risky";
 
-export type FindingKind = "folder" | "shortcut" | "registryKey";
+export type FindingKind =
+  | "folder"
+  | "shortcut"
+  | "registryKey"
+  | "registryValue"
+  | "service"
+  | "task"
+  | "firewallRule";
 
 /** Mirrors `scan::Finding`: one leftover in the review. */
 export interface Finding {
@@ -127,6 +136,8 @@ export interface Finding {
   userData: boolean;
   /** Wipe runs without administrator rights and Windows would refuse to remove it. */
   needsAdmin: boolean;
+  /** What to call it when `target` is not readable: a value's name, a service's display name. */
+  label: string | null;
 }
 
 /** Mirrors `scan::ScanProgress`. `found` counts candidates before the safety check. */
@@ -154,6 +165,8 @@ export interface Settings {
   dryRun: boolean;
   checkForUpdates: boolean;
   keepBackups: KeepBackups;
+  /** Also search the whole registry and deeper folders (slower). */
+  deepScan: boolean;
 }
 
 /** Mirrors `commands::history::ClearResult`. */
@@ -207,11 +220,16 @@ export const ipc = {
       : invoke<Session>("remove_leftover_entry", { appId, sessionId }),
 
   /** Look for what an uninstalled app left behind; `onProgress` fires as it searches. */
-  scanLeftovers: async (sessionId: string, onProgress: (p: ScanProgress) => void): Promise<Finding[]> => {
-    if (useMock) return (await mock()).mockScan(sessionId, onProgress);
+  /** `deep` also searches the whole registry and deeper folders. */
+  scanLeftovers: async (
+    sessionId: string,
+    deep: boolean,
+    onProgress: (p: ScanProgress) => void,
+  ): Promise<Finding[]> => {
+    if (useMock) return (await mock()).mockScan(sessionId, deep, onProgress);
     const channel = new Channel<ScanProgress>();
     channel.onmessage = onProgress;
-    return invoke<Finding[]>("scan_leftovers", { sessionId, onProgress: channel });
+    return invoke<Finding[]>("scan_leftovers", { sessionId, deep, onProgress: channel });
   },
 
   /** Remove chosen leftovers by id. Risky ones must also be in `confirmed`. */

@@ -5,7 +5,8 @@ import { formatBytes, pluralize } from "../../lib/format";
 import { spring, UNINSTALL_ACTION } from "../../lib/motion";
 import { Button } from "../../components/ui/Button";
 import { CountUp } from "../../components/ui/CountUp";
-import { AlertIcon, CheckIcon, ChevronIcon, FolderIcon, KeyIcon, ShortcutIcon } from "../../components/icons";
+import { AlertIcon, CheckIcon, ChevronIcon } from "../../components/icons";
+import { kinds, placeAndName } from "./kinds";
 
 /** After cleaning: space freed, what was removed, and what was not (with reasons). */
 export function CleanSummary({
@@ -162,25 +163,23 @@ function Section({
   );
 }
 
-const kindLabel = { registryKey: "Registry key", folder: "Folder", file: "File" } as const;
-
 /** One removed item: its icon, name, where it was and how big it was. */
 function RemovedRow({ item }: { item: RemovedItem }) {
   const shortcut = item.kind === "file" && item.target.toLowerCase().endsWith(".lnk");
-  const Icon = item.kind === "registryKey" ? KeyIcon : shortcut ? ShortcutIcon : FolderIcon;
-  const cut = item.target.lastIndexOf("\\");
-  const name = cut < 0 ? item.target : item.target.slice(cut + 1);
-  const parent = cut < 0 ? "" : item.target.slice(0, cut);
+  const kind = kinds[shortcut ? "shortcut" : item.kind];
+  const Icon = kind.icon;
+  const [parent, name] = placeAndName(item.kind, item.target, item.label);
   return (
     <li className="flex items-center gap-2.5 border-t border-separator px-3 py-2 select-text" title={item.target}>
       <Icon size={15} className="shrink-0 text-label-2" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[12px] font-medium">{name.replace(/\.lnk$/i, "")}</div>
         <div className="truncate text-[11.5px] text-label-3">
-          {shortcut ? "Shortcut" : kindLabel[item.kind]} · {parent}
+          {kind.label}
+          {parent ? ` · ${parent.replace(/[\\›\s]+$/, "")}` : ""}
         </div>
       </div>
-      {item.kind !== "registryKey" && (
+      {kind.sized && (
         <span className="shrink-0 text-[12px] tabular-nums text-label-2">{formatBytes(item.sizeBytes)}</span>
       )}
     </li>

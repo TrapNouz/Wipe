@@ -1,17 +1,18 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { inTauri, ipc, type Finding, type FindingKind, type Tier } from "../../lib/ipc";
+import { inTauri, ipc, type Finding, type Tier } from "../../lib/ipc";
 import { formatBytes, pluralize } from "../../lib/format";
 import { spring } from "../../lib/motion";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
-import { AlertIcon, ChevronIcon, FolderIcon, KeyIcon, RevealIcon, ShortcutIcon } from "../../components/icons";
+import { AlertIcon, ChevronIcon, RevealIcon, SearchIcon } from "../../components/icons";
+import { kinds, placeAndName } from "./kinds";
 
 /** Above this, Wipe asks before backing everything up. */
 const LARGE_BACKUP_BYTES = 2 * 1024 ** 3;
 
 const tiers: { tier: Tier; title: string; detail: string; tone: string }[] = [
-  { tier: "safe", title: "Safe", detail: "Recorded by the app or its uninstaller", tone: "text-success" },
+  { tier: "safe", title: "Safe", detail: "Recorded by the app, or points into its folders", tone: "text-success" },
   { tier: "likely", title: "Likely", detail: "Named after the app", tone: "text-accent" },
   {
     tier: "risky",
@@ -20,12 +21,6 @@ const tiers: { tier: Tier; title: string; detail: string; tone: string }[] = [
     tone: "text-warning",
   },
 ];
-
-const kindIcon: Record<FindingKind, typeof FolderIcon> = {
-  folder: FolderIcon,
-  shortcut: ShortcutIcon,
-  registryKey: KeyIcon,
-};
 
 /**
  * The leftover review: findings grouped by tier, Safe and Likely checked. Checking a
@@ -38,6 +33,7 @@ export function LeftoverReview({
   error,
   onKeep,
   onClean,
+  onScanDeeper,
 }: {
   sessionId: string;
   findings: Finding[];
@@ -45,6 +41,8 @@ export function LeftoverReview({
   error: string | null;
   onKeep: () => void;
   onClean: (ids: string[], confirmed: string[]) => void;
+  /** Shown when the scan was not deep: run it again over the whole registry. */
+  onScanDeeper?: () => void;
 }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(
     () => new Set(findings.filter((f) => f.tier !== "risky" && !f.needsAdmin).map((f) => f.id)),
@@ -114,6 +112,22 @@ export function LeftoverReview({
             </Group>
           );
         })}
+        {onScanDeeper && (
+          <button
+            type="button"
+            onClick={onScanDeeper}
+            className="mt-3 flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[12.5px] hover:bg-fill"
+          >
+            <SearchIcon size={16} className="shrink-0 text-accent" />
+            <span className="min-w-0 flex-1">
+              <span className="font-medium text-accent">Scan deeper</span>
+              <span className="text-label-2">
+                {" "}
+                · Also search the whole registry and folders one level down. Slower, and finds more items to check.
+              </span>
+            </span>
+          </button>
+        )}
       </div>
 
       {error && <p className="mt-3 rounded-[10px] bg-fill px-3 py-2 text-[12px] text-danger select-text">{error}</p>}
@@ -229,12 +243,6 @@ function Group({
   );
 }
 
-/** `C:\a\b\Name` -> ["C:\a\b\", "Name"]. */
-function splitTarget(target: string): [string, string] {
-  const i = target.lastIndexOf("\\");
-  return i < 0 ? ["", target] : [target.slice(0, i + 1), target.slice(i + 1)];
-}
-
 function Row({
   finding: f,
   checked,
@@ -252,8 +260,10 @@ function Row({
   onCancelAsk: () => void;
   onReveal?: () => void;
 }) {
-  const Icon = kindIcon[f.kind];
-  const [parent, name] = splitTarget(f.target);
+  const kind = kinds[f.kind];
+  const Icon = kind.icon;
+  const [parent, name] = placeAndName(f.kind, f.target, f.label);
+  const title = f.label && f.label !== name ? `${f.label} · ${f.target}` : `${kind.label}: ${f.target}`;
   return (
     <li className="border-b border-separator last:border-b-0">
       <div className="flex items-center gap-3 px-3 py-2.5">
@@ -264,7 +274,7 @@ function Row({
           ariaLabel={f.needsAdmin ? `${f.target} needs administrator rights` : `Remove ${f.target}`}
         />
         <Icon size={17} className="shrink-0 text-label-2" />
-        <div className="min-w-0 flex-1" title={f.target}>
+        <div className="min-w-0 flex-1" title={title}>
           <div className="flex min-w-0 text-[12.5px]">
             {/* The folder part is cut from the left so the name always shows. */}
             <span dir="rtl" className="min-w-0 truncate text-label-3">
@@ -277,14 +287,14 @@ function Row({
             {f.reason}
           </div>
         </div>
-        {f.kind !== "registryKey" && (
+        {kind.sized && (
           <span className="shrink-0 text-[12px] tabular-nums text-label-2">{formatBytes(f.sizeBytes)}</span>
         )}
         {onReveal && (
           <motion.button
             type="button"
-            aria-label={f.kind === "registryKey" ? "Show in Registry Editor" : "Show in File Explorer"}
-            title={f.kind === "registryKey" ? "Show in Registry Editor" : "Show in File Explorer"}
+            aria-label={kind.reveal}
+            title={kind.reveal}
             whileTap={{ scale: 0.88 }}
             transition={spring.snappy}
             onClick={onReveal}

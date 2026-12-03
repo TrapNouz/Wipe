@@ -3,6 +3,7 @@
 //! [`clean`] hands every item to the one audited delete in [`crate::clean::remover`].
 
 pub mod names;
+mod references;
 pub mod shortcuts;
 
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,7 @@ use crate::clean::guard::{self, Guard, Target};
 use crate::clean::regkey::KeyPath;
 use crate::clean::remover::{self, Remover};
 use crate::clean::session::{Session, UninstallStatus};
+use crate::clean::{firewall, regvalue, service, tasks};
 use crate::uninstall::verify;
 use crate::{paths, time};
 use names::{AppNames, Match};
@@ -39,6 +41,10 @@ pub enum FindingKind {
     Folder,
     Shortcut,
     RegistryKey,
+    RegistryValue,
+    Service,
+    Task,
+    FirewallRule,
 }
 
 /// One leftover the review lists.
@@ -56,22 +62,38 @@ pub struct Finding {
     pub user_data: bool,
     /// Wipe runs without administrator rights and Windows would refuse to remove this.
     pub needs_admin: bool,
+    /// What to call the item when `target` is not readable: a value's name, a service's
+    /// or a firewall rule's display name.
+    pub label: Option<String>,
+    /// For a registry value: its name (`target` is the key).
+    #[serde(skip)]
+    value: Option<String>,
 }
 
 impl Finding {
     pub fn to_target(&self) -> Target {
+        let target = self.target.clone();
         match self.kind {
-            FindingKind::RegistryKey => Target::RegistryKey(self.target.clone()),
-            FindingKind::Folder | FindingKind::Shortcut => {
-                Target::Path(PathBuf::from(&self.target))
-            }
+            FindingKind::RegistryKey => Target::RegistryKey(target),
+            FindingKind::RegistryValue => Target::RegistryValue {
+                key: target,
+                name: self.value.clone().unwrap_or_default(),
+            },
+            FindingKind::Folder | FindingKind::Shortcut => Target::Path(PathBuf::from(target)),
+            FindingKind::Service => Target::Service(target),
+            FindingKind::Task => Target::Task(target),
+            FindingKind::FirewallRule => Target::FirewallRule(target),
         }
     }
 
     fn exists(&self) -> bool {
         match self.to_target() {
             Target::RegistryKey(k) => KeyPath::parse(&k).is_some_and(|k| k.exists()),
+            Target::RegistryValue { key, name } => regvalue::exists(&key, &name),
             Target::Path(p) => std::fs::symlink_metadata(p).is_ok(),
+            Target::Service(name) => service::exists(&name),
+            Target::Task(path) => tasks::exists(&path),
+            Target::FirewallRule(id) => firewall::exists(&id),
         }
     }
 }
@@ -178,11 +200,59 @@ impl Found {
     }
 
     fn add(&mut self, kind: FindingKind, target: String, tier: Tier, reason: String) {
-        let key = match kind {
-            FindingKind::RegistryKey => KeyPath::parse(&target)
+        self.put(kind, target, None, None, tier, reason);
+    }
+
+    /// One value in a registry key.
+    fn add_value(&mut self, key: String, name: String, tier: Tier, reason: String) {
+        let label = Some(name.clone());
+        self.put(
+            FindingKind::RegistryValue,
+            key,
+            Some(name),
+            label,
+            tier,
+            reason,
+        );
+    }
+
+    /// A service, task or rule, with the name to show for it.
+    fn add_labeled(
+        &mut self,
+        kind: FindingKind,
+        target: String,
+        label: String,
+        tier: Tier,
+        reason: String,
+    ) {
+        self.put(kind, target, None, Some(label), tier, reason);
+    }
+
+    fn put(
+        &mut self,
+        kind: FindingKind,
+        target: String,
+        value: Option<String>,
+        label: Option<String>,
+        tier: Tier,
+        reason: String,
+    ) {
+        let reg = |t: &str| {
+            KeyPath::parse(t)
                 .map(|k| k.key())
-                .unwrap_or_else(|| target.to_lowercase()),
-            _ => paths::key(Path::new(&target)),
+                .unwrap_or_else(|| t.to_lowercase())
+        };
+        let key = match kind {
+            FindingKind::RegistryKey => reg(&target),
+            FindingKind::RegistryValue => format!(
+                "{}\0{}",
+                reg(&target),
+                value.as_deref().unwrap_or_default().to_lowercase()
+            ),
+            FindingKind::Folder | FindingKind::Shortcut => paths::key(Path::new(&target)),
+            FindingKind::Service => format!("service:{}", target.to_lowercase()),
+            FindingKind::Task => format!("task:{}", target.to_lowercase()),
+            FindingKind::FirewallRule => format!("firewall:{}", target.to_lowercase()),
         };
         if self.0.get(&key).is_some_and(|f| f.tier <= tier) {
             return;
@@ -198,6 +268,8 @@ impl Found {
                 size_bytes: 0,
                 user_data: false,
                 needs_admin: false,
+                label,
+                value,
             },
         );
     }
@@ -226,24 +298,32 @@ fn possessive(name: &str) -> String {
 
 /// [`scan_with`] without progress. Tests use this; the app uses [`scan_reporting`].
 #[cfg(test)]
-pub fn scan(session: &Session, apps: &[InstalledApp]) -> Vec<Finding> {
-    scan_with(session, apps, Found::default())
+pub fn scan(session: &Session, apps: &[InstalledApp], deep: bool) -> Vec<Finding> {
+    scan_with(session, apps, deep, Found::default())
 }
 
 /// [`scan_with`], calling `on_progress` as it goes.
 pub fn scan_reporting(
     session: &Session,
     apps: &[InstalledApp],
+    deep: bool,
     on_progress: impl FnMut(ScanProgress) + 'static,
 ) -> Vec<Finding> {
     let mut found = Found::default();
     found.1.sink = Some(Box::new(on_progress));
-    scan_with(session, apps, found)
+    scan_with(session, apps, deep, found)
 }
 
 /// Look for what the session's app left behind. `apps` is every app installed now;
 /// anything another app may use is left out (the guard decides, as it will on removal).
-fn scan_with(session: &Session, apps: &[InstalledApp], mut found: Found) -> Vec<Finding> {
+/// `deep` also searches the whole registry and one folder level deeper, like the
+/// advanced mode of other uninstallers; what only it finds is Likely or Risky.
+fn scan_with(
+    session: &Session,
+    apps: &[InstalledApp],
+    deep: bool,
+    mut found: Found,
+) -> Vec<Finding> {
     let others = apps
         .iter()
         .filter(|a| a.id != session.app_id)
@@ -264,10 +344,12 @@ fn scan_with(session: &Session, apps: &[InstalledApp], mut found: Found) -> Vec<
         store_data(session, &labels, &mut found);
     } else {
         install_folder(session, &labels, &mut found);
-        folders(&names, &labels, &mut found);
-        registry(&names, &labels, &mut found);
+        folders(&names, &labels, &mut found, deep);
+        registry(&names, &labels, &mut found, deep);
         uninstall_entries(session, &labels, &mut found);
         shortcuts(session, &names, &labels, &mut found);
+        let refs = references::Refs::new(session, &found);
+        references::scan(session, &names, &refs, &labels, &mut found, deep);
     }
     found.area("Safety check");
     finish(found, apps, &session.app_id)
@@ -294,7 +376,11 @@ fn finish(found: Found, apps: &[InstalledApp], app_id: &str) -> Vec<Finding> {
                 FindingKind::Shortcut => {
                     f.size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
                 }
-                FindingKind::RegistryKey => {}
+                FindingKind::RegistryKey
+                | FindingKind::RegistryValue
+                | FindingKind::Service
+                | FindingKind::Task
+                | FindingKind::FirewallRule => {}
             }
             f
         })
@@ -352,6 +438,8 @@ fn disk_roots() -> Vec<(PathBuf, &'static str)> {
         ("ProgramData", "ProgramData"),
         ("APPDATA", r"AppData\Roaming"),
         ("LOCALAPPDATA", r"AppData\Local"),
+        ("TEMP", "Temp"),
+        ("PUBLIC", "Public"),
     ] {
         if let Some(dir) = std::env::var_os(var) {
             out.push((PathBuf::from(dir), label));
@@ -386,11 +474,14 @@ fn subdirs(dir: &Path) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-fn folders(names: &AppNames, l: &Labels, found: &mut Found) {
+fn folders(names: &AppNames, l: &Labels, found: &mut Found, deep: bool) {
     for (root, label) in disk_roots() {
         found.area(label);
         for (path, name) in subdirs(&root) {
             found.checked();
+            if deep {
+                deeper_folders(&path, &name, names, l, label, found);
+            }
             if names.is_publisher(&name) {
                 found.add(
                     FindingKind::Folder,
@@ -443,6 +534,32 @@ fn folders(names: &AppNames, l: &Labels, found: &mut Found) {
     }
 }
 
+/// Deep scan: folders named after the app one level further down, inside another
+/// vendor's or a shared folder. Risky: the parent may be a product family.
+fn deeper_folders(
+    dir: &Path,
+    dir_name: &str,
+    names: &AppNames,
+    l: &Labels,
+    label: &str,
+    found: &mut Found,
+) {
+    if names.is_publisher(dir_name) || names.matches(dir_name).is_some() {
+        return;
+    }
+    for (child, child_name) in subdirs(dir) {
+        found.checked();
+        if names.matches(&child_name) == Some(Match::Exact) {
+            found.add(
+                FindingKind::Folder,
+                show(&child),
+                Tier::Risky,
+                format!("Named after {}, inside {dir_name} in {label}", l.app),
+            );
+        }
+    }
+}
+
 fn subkeys(hive: &'static str, sub: &str) -> Vec<String> {
     let root = RegKey::predef(if hive == "HKLM" {
         HKEY_LOCAL_MACHINE
@@ -454,7 +571,7 @@ fn subkeys(hive: &'static str, sub: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn registry(names: &AppNames, l: &Labels, found: &mut Found) {
+fn registry(names: &AppNames, l: &Labels, found: &mut Found, deep: bool) {
     for (hive, base) in [
         ("HKCU", "SOFTWARE"),
         ("HKCU", r"SOFTWARE\WOW6432Node"),
@@ -464,6 +581,9 @@ fn registry(names: &AppNames, l: &Labels, found: &mut Found) {
         found.area("Registry");
         for name in subkeys(hive, base) {
             found.checked();
+            if deep {
+                deeper_keys(hive, &format!(r"{base}\{name}"), &name, names, l, found, 1);
+            }
             let key = format!(r"{hive}\{base}\{name}");
             if names.is_publisher(&name) {
                 found.add(
@@ -511,6 +631,41 @@ fn registry(names: &AppNames, l: &Labels, found: &mut Found) {
                 ),
                 None => {}
             }
+        }
+    }
+}
+
+/// Deep scan: keys named after the app up to three levels below `SOFTWARE`, inside
+/// another vendor's key. Risky, like [`deeper_folders`].
+fn deeper_keys(
+    hive: &'static str,
+    path: &str,
+    name: &str,
+    names: &AppNames,
+    l: &Labels,
+    found: &mut Found,
+    depth: usize,
+) {
+    let skip = ["classes", "wow6432node", "policies", "microsoft", "clients"];
+    if depth > 3
+        || (depth == 1 && skip.contains(&name.to_lowercase().as_str()))
+        || names.is_publisher(name)
+        || names.matches(name).is_some()
+    {
+        return;
+    }
+    for child in subkeys(hive, path) {
+        found.checked();
+        let child_path = format!(r"{path}\{child}");
+        if names.matches(&child) == Some(Match::Exact) {
+            found.add(
+                FindingKind::RegistryKey,
+                format!(r"{hive}\{child_path}"),
+                Tier::Risky,
+                format!("Settings key named after {}, inside {name}", l.app),
+            );
+        } else {
+            deeper_keys(hive, &child_path, &child, names, l, found, depth + 1);
         }
     }
 }
@@ -835,7 +990,7 @@ mod tests {
         let mut s = session(&fx.name, Some("WipeScanVendor"), None);
         s.id = format!("scan-{}", std::process::id());
         std::fs::create_dir_all(s.dir()).unwrap();
-        let findings = scan(&s, &[]);
+        let findings = scan(&s, &[], false);
         let tier_of = |target: &Path| {
             findings
                 .iter()
@@ -895,5 +1050,235 @@ mod tests {
 
         drop(fx);
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Per-user traces that point into an app's folder, the kind a name search misses.
+    struct References {
+        dir: PathBuf,
+        exe: String,
+        clsid: String,
+        progid: String,
+        task: String,
+    }
+
+    const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    const MUI: &str = r"SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
+    const APP_PATHS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
+
+    impl References {
+        fn new() -> Self {
+            let pid = std::process::id();
+            let dir = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())
+                .join(format!("WipeRefFixture{pid}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join("fixture.exe").display().to_string();
+            std::fs::write(&exe, "x").unwrap();
+            let fx = Self {
+                dir,
+                exe,
+                clsid: format!("{{0FA1B2C3-D4E5-4F60-8172-{pid:012X}}}"),
+                progid: format!("WipeRefFixture{pid}.Document"),
+                task: format!(r"\WipeRefFixture{pid}"),
+            };
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            let set = |sub: &str, name: &str, value: &str| {
+                hkcu.create_subkey(sub)
+                    .unwrap()
+                    .0
+                    .set_value(name, &value)
+                    .unwrap();
+            };
+            let quoted = format!("\"{}\" --tray", fx.exe);
+            set(RUN, &format!("WipeRefFixture{pid}"), &quoted);
+            set(MUI, &format!("{}.FriendlyAppName", fx.exe), "Fixture");
+            set(&format!(r"{APP_PATHS}\wiperef{pid}.exe"), "", &fx.exe);
+            let classes = r"SOFTWARE\Classes";
+            set(
+                &format!(r"{classes}\CLSID\{}\InprocServer32", fx.clsid),
+                "",
+                &fx.exe,
+            );
+            set(
+                &format!(r"{classes}\CLSID\{}\ProgID", fx.clsid),
+                "",
+                &fx.progid,
+            );
+            set(&format!(r"{classes}\{}\CLSID", fx.progid), "", &fx.clsid);
+            set(
+                &format!(r"{classes}\{}\shell\open\command", fx.progid),
+                "",
+                &quoted,
+            );
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><TimeTrigger><StartBoundary>2030-01-01T00:00:00</StartBoundary></TimeTrigger></Triggers>
+  <Settings><Enabled>false</Enabled></Settings>
+  <Actions Context="Author"><Exec><Command>{}</Command></Exec></Actions>
+</Task>"#,
+                fx.exe
+            );
+            crate::clean::tasks::register(&fx.task, &xml).unwrap();
+            fx
+        }
+    }
+
+    impl Drop for References {
+        fn drop(&mut self) {
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            let pid = std::process::id();
+            if let Ok(k) = hkcu.open_subkey_with_flags(RUN, winreg::enums::KEY_ALL_ACCESS) {
+                let _ = k.delete_value(format!("WipeRefFixture{pid}"));
+            }
+            if let Ok(k) = hkcu.open_subkey_with_flags(MUI, winreg::enums::KEY_ALL_ACCESS) {
+                let _ = k.delete_value(format!("{}.FriendlyAppName", self.exe));
+            }
+            let _ = hkcu.delete_subkey_all(format!(r"{APP_PATHS}\wiperef{pid}.exe"));
+            let _ = hkcu.delete_subkey_all(format!(r"SOFTWARE\Classes\CLSID\{}", self.clsid));
+            let _ = hkcu.delete_subkey_all(format!(r"SOFTWARE\Classes\{}", self.progid));
+            let _ = crate::clean::tasks::delete(&self.task);
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    #[ignore = "writes test entries to HKCU and a scheduled task; run with --ignored"]
+    fn finds_cleans_and_restores_references_end_to_end() {
+        let data = std::env::temp_dir().join(format!("wipe-ref-data-{}", std::process::id()));
+        // SAFETY: this ignored test runs alone (`--ignored --test-threads=1`).
+        unsafe { std::env::set_var("WIPE_DATA_DIR", &data) };
+        let fx = References::new();
+        let name = format!("Wipe Ref Fixture {}", std::process::id());
+        let mut s = session(&name, None, Some(fx.dir.clone()));
+        s.id = format!("ref-{}", std::process::id());
+        std::fs::create_dir_all(s.dir()).unwrap();
+
+        let started = Instant::now();
+        let findings = scan(&s, &[], false);
+        eprintln!(
+            "scan took {:?}, {} findings",
+            started.elapsed(),
+            findings.len()
+        );
+        let pid = std::process::id();
+        let wanted: Vec<(FindingKind, String)> = vec![
+            (FindingKind::Folder, fx.dir.display().to_string()),
+            (FindingKind::RegistryValue, format!(r"HKCU\{RUN}")),
+            (FindingKind::RegistryValue, format!(r"HKCU\{MUI}")),
+            (
+                FindingKind::RegistryKey,
+                format!(r"HKCU\{APP_PATHS}\wiperef{pid}.exe"),
+            ),
+            (
+                FindingKind::RegistryKey,
+                format!(r"HKCU\SOFTWARE\Classes\CLSID\{}", fx.clsid),
+            ),
+            (
+                FindingKind::RegistryKey,
+                format!(r"HKCU\SOFTWARE\Classes\{}", fx.progid),
+            ),
+            (FindingKind::Task, fx.task.clone()),
+        ];
+        let mut ids = Vec::new();
+        for (kind, target) in &wanted {
+            let f = findings
+                .iter()
+                .find(|f| f.kind == *kind && f.target.eq_ignore_ascii_case(target))
+                .unwrap_or_else(|| panic!("{kind:?} {target} not found in {findings:#?}"));
+            assert_eq!(f.tier, Tier::Safe, "{f:?}");
+            ids.push(f.id.clone());
+        }
+        // Only the fixture's own values, not the rest of Run or MuiCache.
+        let values: Vec<_> = findings
+            .iter()
+            .filter(|f| f.kind == FindingKind::RegistryValue)
+            .collect();
+        assert!(
+            values.iter().all(|f| f
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("WipeRefFixture"))),
+            "{values:#?}"
+        );
+
+        // Tests run without administrator rights, so the task counts as needing them
+        // and is checked on its own in `clean::tasks`.
+        let removable: Vec<String> = findings
+            .iter()
+            .filter(|f| ids.contains(&f.id) && !f.needs_admin)
+            .map(|f| f.id.clone())
+            .collect();
+        let report = clean(s, &findings, &removable, &[], &[]).unwrap();
+        assert!(report.not_removed.is_empty(), "{:?}", report.not_removed);
+        assert!(!fx.dir.exists());
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        assert!(
+            hkcu.open_subkey(format!(r"SOFTWARE\Classes\CLSID\{}", fx.clsid))
+                .is_err()
+        );
+        let run = format!(r"HKCU\{RUN}");
+        let run_value = format!("WipeRefFixture{pid}");
+        assert!(!crate::clean::regvalue::exists(&run, &run_value));
+
+        let mut s = report.session;
+        let undo = crate::clean::remover::undo(&mut s).unwrap();
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert!(Path::new(&fx.exe).exists());
+        assert!(crate::clean::regvalue::exists(&run, &run_value));
+        assert!(
+            hkcu.open_subkey(format!(
+                r"SOFTWARE\Classes\{}\shell\open\command",
+                fx.progid
+            ))
+            .is_ok()
+        );
+
+        drop(fx);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Read-only: scan for a few apps that are still installed, as if they were gone,
+    /// to see what the reference search finds and how long it takes. Changes nothing.
+    #[test]
+    #[ignore = "slow, reads the whole registry; run with --ignored --nocapture"]
+    fn probe_installed_apps() {
+        let apps = crate::apps::detect::detect_all();
+        let picks: Vec<&InstalledApp> = apps
+            .iter()
+            .filter(|a| a.source == AppSource::Desktop && a.install_location.is_some())
+            .take(8)
+            .collect();
+        for app in picks {
+            let mut s = session(
+                &app.name,
+                app.publisher.as_deref(),
+                app.install_location.clone(),
+            );
+            s.app_id = app.id.clone();
+            s.registry_keys = app.registry_keys.clone();
+            for deep in [false, true] {
+                let started = Instant::now();
+                let found = scan(&s, &apps, deep);
+                eprintln!(
+                    "{} (deep {deep}): {} findings in {:?}",
+                    app.name,
+                    found.len(),
+                    started.elapsed()
+                );
+                for f in found
+                    .iter()
+                    .filter(|f| !matches!(f.kind, FindingKind::Folder | FindingKind::Shortcut))
+                {
+                    eprintln!(
+                        "    {:?} {:?} {} {} | {}",
+                        f.tier,
+                        f.kind,
+                        f.target,
+                        f.label.as_deref().unwrap_or(""),
+                        f.reason
+                    );
+                }
+            }
+        }
     }
 }

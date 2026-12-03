@@ -84,7 +84,13 @@ export async function mockMeasureSizes(onSize: (u: SizeUpdate) => void): Promise
 // ---- Uninstall, History and Settings (kept in memory) ----
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let settings: Settings = { createRestorePoint: true, dryRun: false, checkForUpdates: true, keepBackups: "ask" };
+let settings: Settings = {
+  createRestorePoint: true,
+  dryRun: false,
+  checkForUpdates: true,
+  keepBackups: "ask",
+  deepScan: false,
+};
 const sessions: Session[] = [];
 let stop = false;
 
@@ -169,6 +175,7 @@ export async function mockRemoveEntry(_appId: string, sessionId: string | null):
   s.items.push({
     kind: "registryKey",
     target: s.registryKeys[0] ?? "",
+    label: null,
     backup: "registry\\1.reg",
     sizeBytes: 0,
     removed: !s.dryRun,
@@ -222,7 +229,11 @@ const scans = new Map<string, Finding[]>();
 const possessive = (name: string) => (name.endsWith("s") ? `${name}'` : `${name}'s`);
 
 /** A plausible set of leftovers: each tier, one in Documents, and a large folder. */
-export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) => void): Promise<Finding[]> {
+export async function mockScan(
+  sessionId: string,
+  deep: boolean,
+  onProgress: (p: ScanProgress) => void,
+): Promise<Finding[]> {
   // Roughly what a real scan reports: areas in order, counters ticking up.
   const areas: [string, number, number][] = [
     ["Install folder", 1, 1],
@@ -235,6 +246,16 @@ export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) 
     ["Registry", 900, 2],
     ["Installed apps", 1, 0],
     ["Shortcuts", 80, 1],
+    ["Startup", 30, 1],
+    ["App Paths", 400, 0],
+    ["Windows records", 2_400, 1],
+    ["Components", 14_000, 0],
+    ["File types", 6_000, 0],
+    ["Firewall", 600, 1],
+    ["Windows Installer", 300, 0],
+    ["Services", 700, 1],
+    ["Scheduled tasks", 180, 1],
+    ...(deep ? ([["Whole registry", 380_000, 1]] as [string, number, number][]) : []),
     ["Safety check", 0, 0],
   ];
   let checked = 0;
@@ -252,7 +273,7 @@ export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) 
   const app = s.appName;
   const pub = s.publisher ?? "its publisher";
   const user = "C:\\Users\\Alex";
-  const rows: Omit<Finding, "id" | "needsAdmin">[] = [
+  const rows: Omit<Finding, "id" | "needsAdmin" | "label">[] = [
     {
       kind: "folder",
       target: `C:\\Program Files\\${app}`,
@@ -318,8 +339,74 @@ export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) 
       userData: false,
     },
   ];
-  // The browser preview acts like Wipe without administrator rights: HKLM is off limits.
-  const findings = rows.map((r, i) => ({ ...r, needsAdmin: r.target.startsWith("HKLM"), id: `f${i + 1}` }));
+  const exe = `C:\\Program Files\\${app}\\${app.replace(/\s+/g, "")}.exe`;
+  const extra: Omit<Finding, "id" | "needsAdmin">[] = [
+    {
+      kind: "registryValue",
+      target: "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+      label: `${app} Helper`,
+      tier: "safe",
+      reason: `Starts a program from ${possessive(app)} folder when you sign in`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
+      kind: "registryValue",
+      target: "HKCU\\SOFTWARE\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache",
+      label: `${exe}.FriendlyAppName`,
+      tier: "safe",
+      reason: "Windows' cached name of the app's program",
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
+      kind: "service",
+      target: `${app.replace(/\s+/g, "")}Update`,
+      label: `${app} Update Service`,
+      tier: "safe",
+      reason: `Service that runs a program from ${possessive(app)} folder`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
+      kind: "task",
+      target: `\\${pub}\\${app} Updater`,
+      label: `${app} Updater`,
+      tier: "safe",
+      reason: `Scheduled task that runs a program from ${possessive(app)} folder`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
+      kind: "firewallRule",
+      target: "{5C3E1A2B-7F44-4D8E-9A61-0B2C3D4E5F60}",
+      label: app,
+      tier: "safe",
+      reason: `Firewall rule for a program in ${possessive(app)} folder`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    ...(deep
+      ? [
+          {
+            kind: "registryValue" as const,
+            target: "HKCU\\SOFTWARE\\SomeEditor\\Recent",
+            label: "File1",
+            tier: "risky" as const,
+            reason: `Points to ${possessive(app)} folder`,
+            sizeBytes: 0,
+            userData: false,
+          },
+        ]
+      : []),
+  ];
+  // The browser preview acts like Wipe without administrator rights: HKLM, services,
+  // scheduled tasks and firewall rules are off limits.
+  const findings = [...rows.map((r) => ({ ...r, label: null })), ...extra].map((r, i) => ({
+    ...r,
+    needsAdmin: r.target.startsWith("HKLM") || r.kind === "service" || r.kind === "task" || r.kind === "firewallRule",
+    id: `f${i + 1}`,
+  }));
   scans.set(sessionId, findings);
   return findings;
 }
@@ -344,8 +431,9 @@ export async function mockClean(sessionId: string, ids: string[], confirmed: str
       removed++;
       freedBytes += f.sizeBytes;
       s.items.push({
-        kind: f.kind === "registryKey" ? "registryKey" : f.kind === "shortcut" ? "file" : "folder",
-        target: f.target,
+        kind: f.kind === "shortcut" ? "file" : f.kind,
+        target: f.kind === "registryValue" ? `${f.target}\\${f.label}` : f.target,
+        label: f.label,
         backup: s.dryRun ? null : `files\\${s.items.length + 1}.zip`,
         sizeBytes: f.sizeBytes,
         removed: !s.dryRun,

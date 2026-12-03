@@ -47,13 +47,15 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
   const [working, setWorking] = useState(false);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
+  /** The last scan searched the whole registry (Settings > Deep scan, or "Scan deeper"). */
+  const [scannedDeep, setScannedDeep] = useState(false);
   /** Set once the leftover scan has run (or failed): what to say about it. */
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [cleanError, setCleanError] = useState<string | null>(null);
   const [report, setReport] = useState<CleanReport | null>(null);
 
   /** Once the app is gone, look for what it left behind. */
-  const afterUninstall = (s: Session) => {
+  const afterUninstall = (s: Session, deep = settings?.deepScan ?? false) => {
     setSession(s);
     if (!canScan(s)) {
       setStage("result");
@@ -61,8 +63,9 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
     }
     setStage("scanning");
     setScanProgress(null);
+    setScannedDeep(deep);
     ipc
-      .scanLeftovers(s.id, setScanProgress)
+      .scanLeftovers(s.id, deep, setScanProgress)
       .then((found) => {
         setFindings(found);
         if (found.length > 0) {
@@ -210,6 +213,7 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
                   setStage("result");
                 }}
                 onClean={clean}
+                onScanDeeper={scannedDeep ? undefined : () => afterUninstall(session, true)}
               />
             </>
           )}

@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use super::backup;
 use super::guard::{Guard, Target};
 use super::log::audit;
 use super::regkey::KeyPath;
 use super::session::{Item, ItemKind, Session};
+use super::{backup, firewall, regvalue, service, tasks, unlock};
 use crate::time;
 
 /// Why an item is left alone when Wipe runs without administrator rights. The UI looks
@@ -30,7 +30,10 @@ pub fn needs_admin(target: &Target) -> bool {
     }
     match target {
         Target::RegistryKey(raw) => KeyPath::parse(raw).is_some_and(|k| k.delete_denied()),
+        Target::RegistryValue { key, .. } => regvalue::delete_denied(key),
         Target::Path(path) => delete_denied(path),
+        // Services, machine-wide tasks and firewall rules are the system's.
+        Target::Service(_) | Target::Task(_) | Target::FirewallRule(_) => true,
     }
 }
 
@@ -91,17 +94,39 @@ impl<'a> Remover<'a> {
         let n = self.session.items.len() + 1;
         let dir = self.session.dir();
         // A dry run measures but writes no backup: it changes nothing at all.
-        let (kind, backup_rel, size) = match target {
+        let (kind, backup_rel, size, label) = match target {
             Target::RegistryKey(raw) => {
                 let key = KeyPath::parse(raw).ok_or("Invalid key path")?;
                 if !key.exists() {
                     return Err(format!("{shown} no longer exists"));
                 }
+                // A key whose permissions lock out administrators (owned by SYSTEM or
+                // TrustedInstaller): take ownership first, or nothing can be done.
+                if !self.dry_run && crate::system::is_elevated() && key.locked() {
+                    let unlocked = unlock::unlock(&key);
+                    audit(
+                        &id,
+                        "unlock",
+                        &shown,
+                        unlocked.as_ref().map(|_| ()).map_err(String::as_str),
+                    )?;
+                    unlocked?;
+                }
                 let rel = format!("registry\\{n}.reg.zst");
                 if !self.dry_run {
                     backup::export_key_packed(&key.display(), &dir.join(&rel))?;
                 }
-                (ItemKind::RegistryKey, rel, 0)
+                (ItemKind::RegistryKey, rel, 0, None)
+            }
+            Target::RegistryValue { key, name } => {
+                if !regvalue::exists(key, name) {
+                    return Err(format!("{shown} no longer exists"));
+                }
+                let rel = format!("registry\\{n}.value.json");
+                if !self.dry_run {
+                    regvalue::save(key, name, &dir.join(&rel))?;
+                }
+                (ItemKind::RegistryValue, rel, 0, Some(name.clone()))
             }
             Target::Path(path) => {
                 let meta = std::fs::symlink_metadata(path)
@@ -117,7 +142,38 @@ impl<'a> Remover<'a> {
                 } else {
                     backup::pack_path(path, &dir.join(&rel))?
                 };
-                (kind, rel, size)
+                (kind, rel, size, None)
+            }
+            Target::Service(name) => {
+                let svc = service::get(name).ok_or_else(|| format!("{shown} no longer exists"))?;
+                let rel = format!("services\\{n}.reg.zst");
+                if !self.dry_run {
+                    backup::export_key_packed(&service::key(name), &dir.join(&rel))?;
+                }
+                (ItemKind::Service, rel, 0, Some(svc.label()))
+            }
+            Target::Task(path) => {
+                let task = tasks::get(path).ok_or_else(|| format!("{shown} no longer exists"))?;
+                let rel = format!("tasks\\{n}.xml");
+                if !self.dry_run {
+                    let file = dir.join(&rel);
+                    if let Some(parent) = file.parent() {
+                        std::fs::create_dir_all(parent)
+                            .map_err(|e| format!("Could not create the backup: {e}"))?;
+                    }
+                    std::fs::write(&file, &task.xml)
+                        .map_err(|e| format!("Could not write the backup: {e}"))?;
+                }
+                (ItemKind::Task, rel, 0, Some(task.name().to_string()))
+            }
+            Target::FirewallRule(rule_id) => {
+                let rule =
+                    firewall::get(rule_id).ok_or_else(|| format!("{shown} no longer exists"))?;
+                let rel = format!("firewall\\{n}.value.json");
+                if !self.dry_run {
+                    regvalue::save(firewall::RULES_KEY, rule_id, &dir.join(&rel))?;
+                }
+                (ItemKind::FirewallRule, rel, 0, Some(rule.name()))
             }
         };
 
@@ -135,6 +191,7 @@ impl<'a> Remover<'a> {
         self.session.items.push(Item {
             kind,
             target: shown,
+            label,
             backup: (!self.dry_run).then_some(backup_rel),
             size_bytes: size,
             removed: !self.dry_run && result.is_ok(),
@@ -173,6 +230,10 @@ fn delete(target: &Target) -> Result<(), String> {
         Target::RegistryKey(raw) => KeyPath::parse(raw)
             .ok_or_else(|| "Invalid key path".to_string())?
             .delete_tree(),
+        Target::RegistryValue { key, name } => regvalue::delete(key, name),
+        Target::Service(name) => service::delete(name),
+        Target::Task(path) => tasks::delete(path),
+        Target::FirewallRule(id) => firewall::delete(id),
         Target::Path(path) => {
             let res = if path.is_dir() {
                 std::fs::remove_dir_all(path)
@@ -196,10 +257,14 @@ fn delete(target: &Target) -> Result<(), String> {
 /// Whether putting `item` back failed for lack of administrator rights: machine-wide
 /// keys (reg.exe only says "Error accessing the registry"), or access denied on a path.
 fn restore_needs_admin(item: &Item, error: &str) -> bool {
-    if item.kind == ItemKind::RegistryKey {
-        return item.target.to_ascii_uppercase().starts_with("HKLM\\");
+    match item.kind {
+        ItemKind::RegistryKey | ItemKind::RegistryValue => {
+            item.target.to_ascii_uppercase().starts_with("HKLM\\")
+        }
+        ItemKind::Service | ItemKind::FirewallRule => true,
+        ItemKind::Task => error.to_lowercase().contains("access is denied"),
+        ItemKind::File | ItemKind::Folder => error.contains("os error 5"),
     }
-    error.contains("os error 5")
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -266,7 +331,17 @@ fn restore_item(
         return Err(format!("The backup for {target} is missing"));
     }
     match kind {
-        ItemKind::RegistryKey => backup::import_key(backup),
+        // A service's key comes back as it was; Windows starts using it after a restart.
+        ItemKind::RegistryKey | ItemKind::Service => backup::import_key(backup),
+        ItemKind::RegistryValue | ItemKind::FirewallRule => regvalue::restore(backup),
+        ItemKind::Task => {
+            if tasks::exists(target) {
+                return Ok(());
+            }
+            let xml = std::fs::read_to_string(backup)
+                .map_err(|e| format!("Could not read the backup of {target}: {e}"))?;
+            tasks::register(target, &xml)
+        }
         ItemKind::File | ItemKind::Folder => {
             let r = backup::restore_path(backup, &PathBuf::from(target), kind == ItemKind::File)?;
             report.skipped_files += r.skipped;

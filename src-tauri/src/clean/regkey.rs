@@ -5,7 +5,7 @@
 
 use winreg::RegKey;
 use winreg::enums::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WOW64_64KEY,
+    DELETE, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WOW64_64KEY,
 };
 
 /// A parsed key path.
@@ -45,12 +45,42 @@ impl KeyPath {
         format!("{}\\{}", self.hive, self.sub)
     }
 
+    /// The hive's root key.
+    pub fn root_key(&self) -> RegKey {
+        self.root()
+    }
+
     fn root(&self) -> RegKey {
         RegKey::predef(if self.hive == "HKLM" {
             HKEY_LOCAL_MACHINE
         } else {
             HKEY_CURRENT_USER
         })
+    }
+
+    /// Open the key itself in the 64-bit view.
+    pub fn open(&self, access: u32) -> std::io::Result<RegKey> {
+        self.root()
+            .open_subkey_with_flags(&self.sub, access | KEY_WOW64_64KEY)
+    }
+
+    /// True when Windows refuses to read or delete the key or one of its subkeys even
+    /// though Wipe runs as administrator: its permissions lock out administrators
+    /// (owned by SYSTEM or TrustedInstaller). [`super::unlock`] can fix that.
+    pub fn locked(&self) -> bool {
+        fn walk(key: &RegKey, depth: usize) -> bool {
+            depth < 64
+                && key.enum_keys().flatten().any(|name| {
+                    match key.open_subkey_with_flags(&name, KEY_READ | DELETE | KEY_WOW64_64KEY) {
+                        Ok(child) => walk(&child, depth + 1),
+                        Err(e) => e.raw_os_error() == Some(5),
+                    }
+                })
+        }
+        match self.open(KEY_READ | DELETE) {
+            Ok(key) => walk(&key, 0),
+            Err(e) => e.raw_os_error() == Some(5),
+        }
     }
 
     pub fn exists(&self) -> bool {

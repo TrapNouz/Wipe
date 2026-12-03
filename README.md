@@ -18,8 +18,16 @@ uninstall is backed up and can be undone from the History screen.
   apps, and portable apps in Program Files and `%LOCALAPPDATA%`.
 - **Cleans thoroughly:** after the app's own uninstaller, Wipe looks for what it left in
   Program Files, ProgramData, AppData, the registry (`HKCU` and `HKLM\SOFTWARE`) and Start
-  Menu and Desktop shortcuts. Services, scheduled tasks and firewall rules are not
-  scanned yet.
+  Menu and Desktop shortcuts. It also follows every place Windows records a path into
+  the app's folders: startup entries, App Paths, SharedDLLs, MuiCache, compatibility
+  settings, COM classes, ProgIDs and type libraries, file types and "Open with" lists,
+  Windows Installer records, services, scheduled tasks and firewall rules. A **Deep
+  scan** (in Settings, or "Scan deeper" on the review screen) also searches every value
+  under `SOFTWARE`, keys and folders one level down, and orphaned Windows Installer file
+  records; what only it finds is Likely or Risky.
+- **Gets past locked keys:** when Wipe runs as administrator and a registry key refuses
+  even that, Wipe backs it up, takes ownership of it and removes it. Only keys the
+  safety rules allow are unlocked.
 - **Safe by design:**
   - Leftovers are matched by install folder, exact app name or publisher-and-app name.
     Partial matches on short, common or shared names are never made.
@@ -28,7 +36,9 @@ uninstall is backed up and can be undone from the History screen.
     your own folders) start unchecked and need an extra confirmation.
   - Files in use by a running program are skipped, never half deleted.
   - `C:\Windows`, `HKLM\SYSTEM` and Microsoft/Windows component keys are never touched,
-    and neither is anything another installed app still uses.
+    and neither is anything another installed app still uses. In shared keys (Run,
+    CLSID, Installer records...) only the one entry that belongs to the app is removed.
+    Drivers, Windows services and tasks under `\Microsoft\` are never removed.
   - A System Restore point (can be turned off in Settings) and a compressed backup are
     made before anything is removed. Every deletion is logged.
   - Backups are small: one zstd-compressed archive per item, often under half the size
@@ -51,7 +61,7 @@ Everything lives in `%APPDATA%\Wipe`:
 | --- | --- |
 | `backups\<app>-<timestamp>\` | One folder per uninstall: `manifest.json` (shown in History), `registry\*.reg.zst` and `files\*.tar.zst` backups of everything Wipe removed (0.1.0 made `.reg` and `.zip`; both still restore) |
 | `logs\audit-YYYYMM.log` | One JSON line per deletion, refusal and restore. It cannot be turned off. |
-| `settings.json` | Restore point, dry run, backups and update settings |
+| `settings.json` | Restore point, dry run, deep scan, backups and update settings |
 
 Undo in History puts back what Wipe itself removed. It cannot reinstall an app; use the
 System Restore point for that.

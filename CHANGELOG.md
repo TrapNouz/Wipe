@@ -6,6 +6,30 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The leftover scan now finds what Windows recorded about the app, the way advanced
+  uninstallers do: startup entries (Run, RunOnce and their on/off switches), App Paths,
+  SharedDLLs, Windows Installer folders, MuiCache, compatibility settings, taskbar
+  usage records, COM classes with their ProgIDs, AppIDs and type libraries, file types
+  and "Open with" entries, Windows Installer product records, services, scheduled tasks
+  and firewall rules. Anything that points into the app's folders is Safe.
+- Single registry values, services, scheduled tasks and firewall rules can be removed,
+  backed up and restored from History like folders and keys.
+- Deep scan, off by default (Settings > Leftover scan, or "Scan deeper" on the review
+  screen): searches every value under the user's and the machine's `SOFTWARE`, keys and
+  folders one level deeper, `%TEMP%` and Public, and Windows Installer file records whose
+  file is gone. What only it finds is Likely or Risky.
+- Locked registry keys: running as administrator, Wipe turns on the backup, restore and
+  take-ownership privileges, takes ownership of a key that still refuses, then backs it
+  up and removes it. Only keys the safety rules allow.
+
+### Changed
+
+- The safety rules allow removing one entry of a shared key (an app's CLSID, App Paths
+  or Installer record) and refuse drivers, Windows services, `\Microsoft\` tasks and
+  anything that points into another installed app's folder.
+
 ## [0.2.1] - 2026-12-03
 
 ### Added

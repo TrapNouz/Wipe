@@ -18,6 +18,9 @@ pub struct Settings {
     pub check_for_updates: bool,
     /// What happens to an uninstall's backup once it is finished.
     pub keep_backups: KeepBackups,
+    /// Search the whole registry and deeper folders for leftovers (slower; finds more
+    /// items that need a look).
+    pub deep_scan: bool,
 }
 
 /// What happens to an uninstall's History entry and backup once it is finished.
@@ -40,6 +43,7 @@ impl Default for Settings {
             dry_run: false,
             check_for_updates: true,
             keep_backups: KeepBackups::Ask,
+            deep_scan: false,
         }
     }
 }
@@ -88,6 +92,7 @@ mod tests {
         assert!(s.dry_run);
         assert!(s.create_restore_point);
         assert_eq!(s.keep_backups, KeepBackups::Ask);
+        assert!(!s.deep_scan);
         let s: Settings = serde_json::from_str(r#"{"keepBackups":"never"}"#).unwrap();
         assert_eq!(s.keep_backups, KeepBackups::Never);
     }

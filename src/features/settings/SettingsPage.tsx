@@ -49,6 +49,15 @@ export function SettingsPage() {
             disabled={!settings}
           />
         </Group>
+        <Group title="Leftover scan">
+          <ToggleRow
+            label="Deep scan"
+            detail="Also searches the whole registry and folders one level deeper, like an advanced scan. Takes longer and finds more items to check by hand."
+            checked={settings?.deepScan ?? false}
+            onChange={(v) => update({ deepScan: v })}
+            disabled={!settings}
+          />
+        </Group>
         <Group title="History and backups">
           <div className={`flex items-center justify-between gap-6 px-4 py-3 ${settings ? "" : "opacity-50"}`}>
             <div className="min-w-0">

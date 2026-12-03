@@ -57,8 +57,12 @@ pub struct Uninstaller {
 #[serde(rename_all = "camelCase")]
 pub enum ItemKind {
     RegistryKey,
+    RegistryValue,
     File,
     Folder,
+    Service,
+    Task,
+    FirewallRule,
 }
 
 /// Something Wipe removed (or, in a dry run, would have removed).
@@ -67,6 +71,9 @@ pub enum ItemKind {
 pub struct Item {
     pub kind: ItemKind,
     pub target: String,
+    /// A readable name when the target is not one (a value's name, a rule's name).
+    #[serde(default)]
+    pub label: Option<String>,
     /// Backup file, relative to the session folder.
     pub backup: Option<String>,
     pub size_bytes: u64,
