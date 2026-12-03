@@ -25,3 +25,10 @@ export function formatDate(seconds: number | null | undefined): string {
 export function pluralize(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
+
+/** Stable hue from an app name, for the letter tile shown until (or instead of) an icon. */
+export function hue(name: string): number {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return h;
+}

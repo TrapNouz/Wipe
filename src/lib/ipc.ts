@@ -38,6 +38,81 @@ export interface SizeUpdate {
   sizeBytes: number;
 }
 
+/** Mirrors `clean::session::RestorePoint`. */
+export type RestorePoint =
+  | { status: "skipped"; reason: string }
+  | { status: "created"; sequence: number }
+  | { status: "reused"; sequence: number; createdAt: number }
+  | { status: "failed"; reason: string };
+
+/** Mirrors `clean::session::UninstallStatus`. */
+export type UninstallStatus =
+  | "notRun"
+  | "dryRun"
+  | "removed"
+  | "stillInstalled"
+  | "entryLeftBehind"
+  | "uninstallerMissing"
+  | "noUninstaller"
+  | "failed";
+
+export interface RemovedItem {
+  kind: "registryKey" | "file" | "folder";
+  target: string;
+  backup: string | null;
+  sizeBytes: number;
+  removed: boolean;
+  restored: boolean;
+  error: string | null;
+}
+
+/** Mirrors `clean::session::Session`: one uninstall, as recorded in History. */
+export interface Session {
+  id: string;
+  appId: string;
+  appName: string;
+  publisher: string | null;
+  version: string | null;
+  source: AppSource;
+  icon: string | null;
+  installLocation: string | null;
+  registryKeys: string[];
+  startedAt: number;
+  finishedAt: number | null;
+  dryRun: boolean;
+  restorePoint: RestorePoint;
+  uninstaller: {
+    status: UninstallStatus;
+    command: string | null;
+    exitCode: number | null;
+    message: string | null;
+  };
+  items: RemovedItem[];
+  undoneAt: number | null;
+}
+
+export type UninstallPhase = "restorePoint" | "uninstalling" | "verifying" | "done";
+
+export interface UninstallProgress {
+  phase: UninstallPhase;
+  session: Session;
+}
+
+export interface HistoryEntry extends Session {
+  backupBytes: number;
+}
+
+export interface UndoResult {
+  session: Session;
+  report: { restored: number; skippedFiles: number; errors: string[] };
+}
+
+/** Mirrors `settings::Settings`. */
+export interface Settings {
+  createRestorePoint: boolean;
+  dryRun: boolean;
+}
+
 /** In `npm run dev` outside Tauri, serve sample data so the UI can be checked in a browser. */
 const useMock = !inTauri && import.meta.env.DEV;
 const mock = () => import("./mock");
@@ -59,4 +134,39 @@ export const ipc = {
     channel.onmessage = onSize;
     return invoke<void>("measure_sizes", { onSize: channel });
   },
+
+  /** Uninstall an app; `onProgress` fires as each phase starts. Resolves with the result. */
+  uninstallApp: async (id: string, onProgress: (p: UninstallProgress) => void): Promise<Session> => {
+    if (useMock) return (await mock()).mockUninstall(id, onProgress);
+    const channel = new Channel<UninstallProgress>();
+    channel.onmessage = onProgress;
+    return invoke<Session>("uninstall_app", { id, onProgress: channel });
+  },
+
+  /** Stop waiting for the running uninstaller (it stays open). */
+  stopWaiting: async (): Promise<void> =>
+    useMock ? (await mock()).mockStopWaiting() : invoke<void>("uninstall_stop_waiting"),
+
+  recheck: async (sessionId: string): Promise<Session> =>
+    useMock ? (await mock()).mockRecheck(sessionId) : invoke<Session>("uninstall_recheck", { sessionId }),
+
+  /** Remove the uninstall entry an app left behind (backed up, undoable from History). */
+  removeLeftoverEntry: async (appId: string, sessionId: string | null): Promise<Session> =>
+    useMock
+      ? (await mock()).mockRemoveEntry(appId, sessionId)
+      : invoke<Session>("remove_leftover_entry", { appId, sessionId }),
+
+  historyList: async (): Promise<HistoryEntry[]> =>
+    useMock ? (await mock()).mockHistory() : invoke<HistoryEntry[]>("history_list"),
+
+  historyUndo: async (id: string): Promise<UndoResult> =>
+    useMock ? (await mock()).mockUndo(id) : invoke<UndoResult>("history_undo", { id }),
+
+  historyReveal: async (id: string): Promise<void> => (useMock ? undefined : invoke<void>("history_reveal", { id })),
+
+  getSettings: async (): Promise<Settings> =>
+    useMock ? (await mock()).mockGetSettings() : invoke<Settings>("get_settings"),
+
+  setSettings: async (value: Settings): Promise<Settings> =>
+    useMock ? (await mock()).mockSetSettings(value) : invoke<Settings>("set_settings", { value }),
 };

@@ -1,8 +1,12 @@
+mod appdata;
 mod apps;
+mod clean;
 mod commands;
 mod paths;
+mod settings;
 mod system;
 mod time;
+mod uninstall;
 
 use tauri::Manager;
 
@@ -11,6 +15,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
         .manage(apps::state::AppsState::default())
+        .manage(settings::SettingsState::load())
+        .manage(uninstall::UninstallControl::default())
         .setup(|app| {
             let window = app
                 .get_webview_window("main")
@@ -24,6 +30,15 @@ pub fn run() {
             commands::apps::list_apps,
             commands::apps::app_icon,
             commands::apps::measure_sizes,
+            commands::uninstall::uninstall_app,
+            commands::uninstall::uninstall_stop_waiting,
+            commands::uninstall::uninstall_recheck,
+            commands::uninstall::remove_leftover_entry,
+            commands::history::history_list,
+            commands::history::history_undo,
+            commands::history::history_reveal,
+            commands::settings::get_settings,
+            commands::settings::set_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Wipe");

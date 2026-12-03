@@ -1,0 +1,72 @@
+import type { RestorePoint, Session } from "../../lib/ipc";
+
+export type Tone = "success" | "warning" | "danger" | "neutral";
+
+/** Headline and explanation for how an uninstall ended. */
+export function outcome(s: Session): { tone: Tone; title: string; detail: string | null } {
+  const name = s.appName;
+  const entryRemoved = s.items.some((i) => i.kind === "registryKey" && i.removed);
+  switch (s.uninstaller.status) {
+    case "removed":
+      return { tone: "success", title: `${name} was uninstalled`, detail: s.uninstaller.message };
+    case "dryRun":
+      return {
+        tone: "neutral",
+        title: "Dry run finished",
+        detail: "Nothing was changed. Turn off dry run in Settings to uninstall for real.",
+      };
+    case "entryLeftBehind":
+      return entryRemoved
+        ? { tone: "success", title: `${name} was removed`, detail: "Its leftover entry was removed. You can undo this in History." }
+        : {
+            tone: "warning",
+            title: `${name} left its entry behind`,
+            detail: "Its folder is gone, but it is still listed. Wipe can remove the entry and keep a backup.",
+          };
+    case "uninstallerMissing":
+      return entryRemoved
+        ? { tone: "success", title: `${name} was removed`, detail: "Its leftover entry was removed. You can undo this in History." }
+        : {
+            tone: "warning",
+            title: `${name}'s uninstaller is missing`,
+            detail: "The file its entry points to no longer exists. Wipe can remove the entry and keep a backup.",
+          };
+    case "stillInstalled":
+      return { tone: "warning", title: `${name} is still installed`, detail: s.uninstaller.message };
+    case "noUninstaller":
+      return { tone: "neutral", title: `${name} has no uninstaller`, detail: s.uninstaller.message };
+    case "failed":
+      return { tone: "danger", title: `Wipe couldn't uninstall ${name}`, detail: s.uninstaller.message };
+    case "notRun":
+      return { tone: "neutral", title: "Nothing ran", detail: s.uninstaller.message };
+  }
+}
+
+/** One line about the restore point. */
+export function restorePointLine(rp: RestorePoint): string {
+  switch (rp.status) {
+    case "created":
+      return "Restore point created";
+    case "reused":
+      return `Windows reused its restore point from ${new Date(rp.createdAt * 1000).toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })}`;
+    case "skipped":
+    case "failed":
+      return `No restore point: ${rp.reason.charAt(0).toLowerCase()}${rp.reason.slice(1)}`;
+  }
+}
+
+/** Whether Wipe may offer to remove the entry the app left behind. */
+export function canRemoveEntry(s: Session): boolean {
+  const leftover = s.uninstaller.status === "entryLeftBehind" || s.uninstaller.status === "uninstallerMissing";
+  return leftover && !s.items.some((i) => i.kind === "registryKey");
+}
+
+export const toneClass: Record<Tone, string> = {
+  success: "text-success",
+  warning: "text-warning",
+  danger: "text-danger",
+  neutral: "text-label-2",
+};

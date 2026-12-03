@@ -10,9 +10,12 @@ import { SkeletonRows } from "../../components/ui/Skeleton";
 import { Switch } from "../../components/ui/Switch";
 import { formatBytes, pluralize } from "../../lib/format";
 import { spring } from "../../lib/motion";
+import { useQueryClient } from "@tanstack/react-query";
+import { UninstallSheet } from "../uninstall/UninstallSheet";
 import { AppDetail } from "./AppDetail";
 import { AppList } from "./AppList";
 import { filterAndSort, type FilterKey, type SortKey } from "./filters";
+import type { InstalledApp } from "../../lib/ipc";
 import { useApps } from "./useApps";
 
 export type AppsPreset = "all" | "recent" | "large" | "store";
@@ -47,6 +50,8 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
   const [filters, setFilters] = useState<ReadonlySet<FilterKey>>(() => new Set(config.filters));
   const [showSystem, setShowSystem] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [uninstalling, setUninstalling] = useState<InstalledApp | null>(null);
+  const client = useQueryClient();
   const [spins, setSpins] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -78,6 +83,14 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
     });
 
   const closeDetail = useCallback(() => setSelectedId(null), []);
+  const finishUninstall = (changed: boolean) => {
+    setUninstalling(null);
+    void client.invalidateQueries({ queryKey: ["history"] });
+    if (changed) {
+      setSelectedId(null);
+      void apps.refetch();
+    }
+  };
   const refresh = () => {
     setSpins((n) => n + 1);
     void apps.refetch();
@@ -152,7 +165,17 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
         )}
 
         <AnimatePresence>
-          {selected && <AppDetail key={selected.id} app={selected} onClose={closeDetail} />}
+          {selected && (
+            <AppDetail
+              key={selected.id}
+              app={selected}
+              onClose={closeDetail}
+              onUninstall={() => setUninstalling(selected)}
+            />
+          )}
+        </AnimatePresence>
+        <AnimatePresence>
+          {uninstalling && <UninstallSheet key={uninstalling.id} app={uninstalling} onClose={finishUninstall} />}
         </AnimatePresence>
       </div>
     </div>

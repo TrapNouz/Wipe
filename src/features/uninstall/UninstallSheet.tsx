@@ -1,0 +1,338 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ipc, type InstalledApp, type Session, type UninstallPhase } from "../../lib/ipc";
+import { spring } from "../../lib/motion";
+import { useSettings } from "../../lib/settings";
+import { Button } from "../../components/ui/Button";
+import { Sheet } from "../../components/ui/Sheet";
+import { AlertIcon, CheckIcon, ShieldIcon } from "../../components/icons";
+import { AppIcon } from "../apps/AppIcon";
+import { canRemoveEntry, outcome, restorePointLine, toneClass } from "./copy";
+
+type Stage = "confirm" | "running" | "result";
+
+/** Show "Stop waiting" once the uninstaller has been open this long. */
+const STOP_WAITING_AFTER_MS = 8000;
+
+/**
+ * Confirm, run and summarize one uninstall. `onClose(changed)` tells the caller whether
+ * the app list should be refreshed.
+ */
+export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (changed: boolean) => void }) {
+  const { settings } = useSettings();
+  const [stage, setStage] = useState<Stage>("confirm");
+  const [phase, setPhase] = useState<UninstallPhase | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+
+  const start = () => {
+    setStage("running");
+    setError(null);
+    ipc
+      .uninstallApp(app.id, (p) => {
+        setPhase(p.phase);
+        setSession(p.session);
+      })
+      .then((s) => {
+        setSession(s);
+        setStage("result");
+      })
+      .catch((e: unknown) => {
+        setError(String(e));
+        setStage("result");
+      });
+  };
+
+  const act = (fn: () => Promise<Session>) => {
+    setWorking(true);
+    setError(null);
+    fn()
+      .then(setSession)
+      .catch((e: unknown) => setError(String(e)))
+      .finally(() => setWorking(false));
+  };
+
+  const changed = session !== null && !session.dryRun;
+  const dismiss = stage === "running" ? undefined : () => onClose(changed);
+
+  return (
+    <Sheet label={`Uninstall ${app.name}`} onDismiss={dismiss}>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.div
+          key={stage}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0, transition: spring.smooth }}
+          exit={{ opacity: 0, y: -6, transition: spring.snappy }}
+        >
+          {stage === "confirm" && (
+            <Confirm
+              app={app}
+              restorePoint={settings?.createRestorePoint ?? true}
+              dryRun={settings?.dryRun ?? false}
+              onCancel={() => onClose(false)}
+              onConfirm={start}
+            />
+          )}
+          {stage === "running" && (
+            <Running
+              app={app}
+              phase={phase}
+              // Until the first update arrives, expect what Settings asks for.
+              restorePoint={
+                session
+                  ? session.restorePoint.status !== "skipped" || phase === "restorePoint"
+                  : (settings?.createRestorePoint ?? true) && !(settings?.dryRun ?? false)
+              }
+            />
+          )}
+          {stage === "result" && (
+            <Result
+              app={app}
+              session={session}
+              error={error}
+              working={working}
+              onRemoveEntry={() => act(() => ipc.removeLeftoverEntry(app.id, session?.id ?? null))}
+              onRecheck={() => session && act(() => ipc.recheck(session.id))}
+              onDone={() => onClose(changed)}
+            />
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </Sheet>
+  );
+}
+
+function Header({ app, title, children }: { app: InstalledApp; title: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center text-center">
+      <AppIcon app={app} size={64} />
+      <h2 className="mt-4 text-[17px] font-bold tracking-[-0.02em]">{title}</h2>
+      {children}
+    </div>
+  );
+}
+
+function Confirm({
+  app,
+  restorePoint,
+  dryRun,
+  onCancel,
+  onConfirm,
+}: {
+  app: InstalledApp;
+  restorePoint: boolean;
+  dryRun: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <>
+      <Header app={app} title={`Uninstall ${app.name}?`}>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-label-2">
+          Wipe runs {app.source === "store" ? "Windows' Store removal" : "the app's own uninstaller"}.
+          {app.source !== "store" && " If a window opens, follow its steps."}
+        </p>
+      </Header>
+      <div className="mt-5 flex flex-col gap-2">
+        <Note>
+          <ShieldIcon size={16} className={restorePoint && !dryRun ? "text-success" : "text-label-3"} />
+          {dryRun
+            ? "No restore point in a dry run"
+            : restorePoint
+              ? "A restore point is created first"
+              : "Restore points are turned off in Settings"}
+        </Note>
+        {dryRun && (
+          <Note>
+            <AlertIcon size={16} className="text-warning" />
+            Dry run is on: nothing will be changed
+          </Note>
+        )}
+      </div>
+      <div className="mt-6 flex gap-2.5">
+        <Button wide onClick={onCancel} autoFocus>
+          Cancel
+        </Button>
+        <Button wide variant="destructive" onClick={onConfirm}>
+          {dryRun ? "Run dry run" : "Uninstall"}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return <div className="flex items-center gap-2.5 rounded-[10px] bg-fill px-3 py-2.5 text-[12.5px]">{children}</div>;
+}
+
+const order: UninstallPhase[] = ["restorePoint", "uninstalling", "verifying", "done"];
+
+function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: UninstallPhase | null; restorePoint: boolean }) {
+  const [showStop, setShowStop] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    if (phase !== "uninstalling") return;
+    const timer = setTimeout(() => setShowStop(true), STOP_WAITING_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+
+  const steps: { phase: UninstallPhase; label: string }[] = [
+    ...(restorePoint ? [{ phase: "restorePoint" as const, label: "Creating a restore point" }] : []),
+    { phase: "uninstalling", label: app.source === "store" ? "Removing the package" : "Running the uninstaller" },
+    { phase: "verifying", label: "Checking what's left" },
+  ];
+  const current = phase ? order.indexOf(phase) : -1;
+
+  return (
+    <>
+      <Header app={app} title={`Uninstalling ${app.name}`}>
+        <p className="mt-1.5 text-[13px] text-label-2">
+          {phase === "uninstalling" && app.source !== "store"
+            ? "Finish the steps in the uninstaller's window."
+            : "This takes a moment."}
+        </p>
+      </Header>
+      <ol className="mt-5 flex flex-col gap-1 rounded-[12px] bg-fill p-2">
+        {steps.map((step) => {
+          const index = order.indexOf(step.phase);
+          const state = current > index ? "done" : current === index ? "active" : "pending";
+          return (
+            <li key={step.phase} className="flex h-9 items-center gap-3 px-2 text-[13px]">
+              <StepMark state={state} />
+              <span className={state === "pending" ? "text-label-3" : ""}>{step.label}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <AnimatePresence>
+        {showStop && phase === "uninstalling" && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={spring.smooth}
+            className="mt-4 flex items-center justify-between gap-3 text-[12px] text-label-2"
+          >
+            <span>Uninstaller still open?</span>
+            <Button
+              variant="plain"
+              disabled={stopping}
+              onClick={() => {
+                setStopping(true);
+                void ipc.stopWaiting();
+              }}
+            >
+              Stop waiting
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+function StepMark({ state }: { state: "done" | "active" | "pending" }) {
+  return (
+    <span className="relative flex size-5 items-center justify-center">
+      <AnimatePresence initial={false} mode="popLayout">
+        {state === "done" ? (
+          <motion.span
+            key="done"
+            initial={{ scale: 0.4, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={spring.bouncy}
+            className="flex size-5 items-center justify-center rounded-full bg-success text-white"
+          >
+            <CheckIcon size={13} strokeWidth={2.6} />
+          </motion.span>
+        ) : state === "active" ? (
+          <motion.span
+            key="active"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, rotate: 360 }}
+            exit={{ opacity: 0 }}
+            transition={{ opacity: spring.snappy, rotate: { repeat: Infinity, ease: "linear", duration: 0.9 } }}
+            className="size-[18px] rounded-full border-2 border-accent border-t-transparent"
+          />
+        ) : (
+          <motion.span key="pending" className="size-[18px] rounded-full border-2 border-fill-2" />
+        )}
+      </AnimatePresence>
+    </span>
+  );
+}
+
+function Result({
+  app,
+  session,
+  error,
+  working,
+  onRemoveEntry,
+  onRecheck,
+  onDone,
+}: {
+  app: InstalledApp;
+  session: Session | null;
+  error: string | null;
+  working: boolean;
+  onRemoveEntry: () => void;
+  onRecheck: () => void;
+  onDone: () => void;
+}) {
+  const o = session
+    ? outcome(session)
+    : { tone: "danger" as const, title: `Wipe couldn't uninstall ${app.name}`, detail: null };
+  const success = o.tone === "success";
+
+  return (
+    <>
+      <div className="flex flex-col items-center text-center">
+        <motion.div
+          initial={{ scale: 0.5, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ ...spring.bouncy, delay: 0.05 }}
+          className={`flex size-16 items-center justify-center rounded-full ${success ? "bg-success text-white" : "bg-fill " + toneClass[o.tone]}`}
+        >
+          {success ? <CheckIcon size={32} strokeWidth={2.4} /> : <AlertIcon size={30} />}
+        </motion.div>
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.div
+            key={o.title}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={spring.smooth}
+          >
+            <h2 className="mt-4 text-[17px] font-bold tracking-[-0.02em]">{o.title}</h2>
+            {o.detail && <p className="mt-1.5 text-[13px] leading-relaxed text-label-2">{o.detail}</p>}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      {session && (
+        <p className="mt-4 flex items-center justify-center gap-1.5 text-[12px] text-label-3">
+          <ShieldIcon size={14} />
+          {restorePointLine(session.restorePoint)}
+        </p>
+      )}
+      {error && <p className="mt-3 rounded-[10px] bg-fill px-3 py-2 text-[12px] text-danger select-text">{error}</p>}
+
+      <div className="mt-6 flex gap-2.5">
+        {session && canRemoveEntry(session) && (
+          <Button wide onClick={onRemoveEntry} disabled={working}>
+            Remove leftover entry
+          </Button>
+        )}
+        {session?.uninstaller.status === "stillInstalled" && (
+          <Button wide onClick={onRecheck} disabled={working}>
+            Check again
+          </Button>
+        )}
+        <Button wide variant="primary" onClick={onDone} autoFocus>
+          Done
+        </Button>
+      </div>
+    </>
+  );
+}

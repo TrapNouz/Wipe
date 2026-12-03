@@ -3,13 +3,7 @@ import { motion } from "framer-motion";
 import type { InstalledApp } from "../../lib/ipc";
 import { spring } from "../../lib/motion";
 import { useAppIcon } from "./useApps";
-
-/** Stable hue from the app name, for the letter tile shown until (or instead of) an icon. */
-function hue(name: string): number {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return h;
-}
+import { hue } from "../../lib/format";
 
 /**
  * App icon with a letter-tile placeholder that cross-fades to the real icon.

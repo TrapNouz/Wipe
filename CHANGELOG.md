@@ -24,3 +24,18 @@ All notable changes to Wipe are listed here. The format follows
   them on.
 - Detail panel for each app; its icon flies in from the list.
 - Recently Installed, Large Apps and Store Apps pages.
+- Uninstall: Wipe creates a System Restore point, runs the app's own uninstaller (or
+  removes the Store package) and waits for every process it starts, then checks what is
+  left. MSI apps are uninstalled with `msiexec /X`, never the repair screen.
+- Uninstall sheet with live steps, "Stop waiting" for stuck uninstallers, "Check again"
+  and a summary. Windows' 24-hour restore point limit is reported honestly.
+- Leftover uninstall entries (folder gone, or uninstaller missing) can be removed, with a
+  `.reg` backup first.
+- History page listing every uninstall, with Undo for what Wipe removed and a link to the
+  backup folder.
+- Safety settings: restore point on or off, and dry run (shown as a badge in the title
+  bar).
+- One audited delete function with fixed safety rules: never `HKLM\SYSTEM`, Windows,
+  Microsoft or shared keys, hive or vendor roots, system folders, or anything another
+  installed app uses; user folders need a Risky confirmation. Every deletion is backed
+  up and logged to `%APPDATA%\Wipe\logs`.

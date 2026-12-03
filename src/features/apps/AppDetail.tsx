@@ -3,7 +3,8 @@ import { motion } from "framer-motion";
 import type { InstalledApp } from "../../lib/ipc";
 import { formatBytes, formatDate } from "../../lib/format";
 import { spring } from "../../lib/motion";
-import { XIcon } from "../../components/icons";
+import { TrashIcon, XIcon } from "../../components/icons";
+import { Button } from "../../components/ui/Button";
 import { AppIcon } from "./AppIcon";
 
 const sourceLabel = { desktop: "Desktop app", store: "Microsoft Store", portable: "Portable" } as const;
@@ -12,14 +13,29 @@ const sourceLabel = { desktop: "Desktop app", store: "Microsoft Store", portable
  * Detail panel. Its icon shares a layoutId with the list row's icon, so the icon flies
  * from the row into the panel and back.
  */
-export function AppDetail({ app, onClose }: { app: InstalledApp; onClose: () => void }) {
+export function AppDetail({
+  app,
+  onClose,
+  onUninstall,
+}: {
+  app: InstalledApp;
+  onClose: () => void;
+  onUninstall: () => void;
+}) {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // A sheet on top handles its own Escape.
+    const onKey = (e: KeyboardEvent) =>
+      e.key === "Escape" && !document.querySelector('[aria-modal="true"]') && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
   const command = app.quietUninstallString ?? app.uninstallString;
+  const blocked = app.isSystem
+    ? "System components are managed by Windows."
+    : app.source === "portable"
+      ? "Portable apps can't be removed yet."
+      : null;
 
   return (
     <>
@@ -96,6 +112,14 @@ export function AppDetail({ app, onClose }: { app: InstalledApp; onClose: () => 
               </code>
             </div>
           )}
+        </FadeUp>
+
+        <FadeUp delay={0.16} className="border-t border-separator p-4">
+          <Button variant="destructive" wide onClick={onUninstall} disabled={blocked !== null}>
+            <TrashIcon size={15} strokeWidth={2} />
+            Uninstall
+          </Button>
+          {blocked && <p className="mt-2 text-center text-[11.5px] text-label-3">{blocked}</p>}
         </FadeUp>
       </motion.aside>
     </>

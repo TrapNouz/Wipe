@@ -7,6 +7,8 @@ import { TitleBar } from "../components/TitleBar";
 import { inTauri, ipc } from "../lib/ipc";
 import { pageVariants } from "../lib/motion";
 import { useSystemTheme } from "../lib/theme";
+import { useSettings } from "../lib/settings";
+import { spring } from "../lib/motion";
 import { Page } from "./pages";
 import type { Route } from "./routes";
 
@@ -14,6 +16,7 @@ export default function App() {
   useSystemTheme();
   const [route, setRoute] = useState<Route>("all");
   const info = useQuery({ queryKey: ["system-info"], queryFn: ipc.systemInfo, enabled: inTauri });
+  const { settings } = useSettings();
 
   // The window starts hidden. Show it once we know which backdrop is active,
   // so it never flashes transparent or white.
@@ -33,7 +36,24 @@ export default function App() {
     <div className="flex h-full">
       <Sidebar route={route} onNavigate={setRoute} />
       <main className="relative flex min-w-0 flex-1 flex-col border-l border-separator bg-content">
-        <TitleBar />
+        <TitleBar>
+          <AnimatePresence>
+            {settings?.dryRun && (
+              <motion.button
+                type="button"
+                onClick={() => setRoute("settings")}
+                initial={{ opacity: 0, scale: 0.85 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.85 }}
+                transition={spring.bouncy}
+                title="Dry run is on: nothing will be changed. Click to open Settings."
+                className="rounded-full bg-warning/15 px-2.5 py-1 text-[11px] font-semibold text-warning"
+              >
+                Dry run
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </TitleBar>
         <div className="relative min-h-0 flex-1">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div

@@ -7,10 +7,9 @@ uninstaller, then scans the registry and the disk for leftovers. You review ever
 found, grouped and labelled by confidence, and Wipe removes only what you check. Every
 uninstall is backed up and can be undone from the History screen.
 
-> **Status:** early development. Stages 1 and 2 of 6 (scaffold, CI, app detection and the
-> apps list) are done. Uninstalling, the leftover scanner and auto-update are still being
-> built. See
-> [CHANGELOG.md](CHANGELOG.md).
+> **Status:** early development. Stages 1 to 3 of 6 (scaffold, CI, app detection, the
+> apps list, uninstalling and History) are done. The leftover scanner and auto-update are
+> still being built. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -31,6 +30,22 @@ uninstall is backed up and can be undone from the History screen.
 - **Feels native:** a design in the spirit of macOS, with Mica, spring animations, and
   light and dark mode that follow Windows.
 - **Updates itself** from GitHub Releases, with signed updates only.
+
+## Where Wipe keeps its data
+
+Everything lives in `%APPDATA%\Wipe`:
+
+| Path | What it holds |
+| --- | --- |
+| `backups\<app>-<timestamp>\` | One folder per uninstall: `manifest.json` (shown in History), `registry\*.reg` and `files\*.zip` backups of everything Wipe removed |
+| `logs\audit-YYYYMM.log` | One JSON line per deletion, refusal and restore. It cannot be turned off. |
+| `settings.json` | Restore point and dry-run settings |
+
+Undo in History puts back what Wipe itself removed. It cannot reinstall an app; use the
+System Restore point for that.
+
+Windows allows one restore point every 24 hours by default. If one already exists, Windows
+reuses it, and Wipe says so in the summary instead of claiming a new one.
 
 ## Requirements
 
@@ -70,6 +85,7 @@ ask for administrator rights.
 | `npm run lint` | ESLint |
 | `npm run build` | Type-check and build the frontend |
 | `cargo test` (in `src-tauri/`) | Rust unit tests |
+| `cargo test -- --ignored --test-threads=1` (in `src-tauri/`) | Also run the tests that touch this machine: app detection, a full uninstall of throwaway HKCU entries, and System Restore |
 | `cargo clippy --all-targets` (in `src-tauri/`) | Rust lints |
 
 CI runs lint, build, Clippy and tests on every push and pull request.
