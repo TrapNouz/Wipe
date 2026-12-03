@@ -6,6 +6,8 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
 ### Added
 
 - Portable apps can be uninstalled: Wipe removes their folder. It is moved into the
