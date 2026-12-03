@@ -291,22 +291,41 @@ function Confirm({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const portable = app.source === "portable";
   return (
     <>
       <Header app={app} title={`Uninstall ${app.name}?`}>
         <p className="mt-1.5 text-[13px] leading-relaxed text-label-2">
-          Wipe runs {app.source === "store" ? "Windows' Store removal" : "the app's own uninstaller"}.
-          {app.source !== "store" && " If a window opens, follow its steps."}
+          {portable ? (
+            <>
+              {app.name} has no uninstaller, so Wipe removes its folder
+              {app.sizeBytes ? ` (${formatBytes(app.sizeBytes)})` : ""}. Close the app first.
+            </>
+          ) : (
+            <>
+              Wipe runs {app.source === "store" ? "Windows' Store removal" : "the app's own uninstaller"}.
+              {app.source !== "store" && " If a window opens, follow its steps."}
+            </>
+          )}
         </p>
+        {portable && app.installLocation && (
+          <p className="mt-1 max-w-full truncate text-[12px] text-label-3 select-text" title={app.installLocation}>
+            {app.installLocation}
+          </p>
+        )}
       </Header>
       <div className="mt-5 flex flex-col gap-2">
         <Note>
-          <ShieldIcon size={16} className={restorePoint && !dryRun ? "text-success" : "text-label-3"} />
+          <ShieldIcon size={16} className={(restorePoint || portable) && !dryRun ? "text-success" : "text-label-3"} />
           {dryRun
-            ? "No restore point in a dry run"
-            : restorePoint
-              ? "A restore point is created first"
-              : "Restore points are turned off in Settings"}
+            ? portable
+              ? "Nothing is moved in a dry run"
+              : "No restore point in a dry run"
+            : portable
+              ? "The folder is kept as a backup, so you can undo from History"
+              : restorePoint
+                ? "A restore point is created first"
+                : "Restore points are turned off in Settings"}
         </Note>
         {dryRun && (
           <Note>
@@ -359,7 +378,9 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
       label:
         app.source === "store"
           ? "Removing the package"
-          : launcher
+          : app.source === "portable"
+            ? "Moving the folder to its backup"
+            : launcher
             ? `Waiting for ${launcher} to remove it`
             : "Running the uninstaller",
     },
@@ -374,7 +395,7 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
     <>
       <Header app={app} title={`Uninstalling ${app.name}`}>
         <p className="mt-1.5 text-[13px] text-label-2">
-          {phase === "uninstalling" && app.source !== "store"
+          {phase === "uninstalling" && app.source !== "store" && app.source !== "portable"
             ? launcher
               ? `Confirm the uninstall in ${launcher}. Wipe continues once it's removed.`
               : "Finish the steps in the uninstaller's window."
@@ -395,7 +416,7 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
       </ol>
       <ActionRing progress={progress} />
       <AnimatePresence>
-        {showStop && phase === "uninstalling" && (
+        {showStop && phase === "uninstalling" && app.source !== "portable" && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}

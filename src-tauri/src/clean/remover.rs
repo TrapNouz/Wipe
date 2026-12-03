@@ -72,6 +72,22 @@ impl<'a> Remover<'a> {
     /// Remove one key, file or folder. Nothing is deleted unless the rules pass, the
     /// backup succeeds and the audit log is written first.
     pub fn remove(&mut self, target: &Target, allow_user_data: bool) -> Result<(), String> {
+        self.remove_with(target, allow_user_data, false)
+    }
+
+    /// Remove a portable app's own folder. On the drive of Wipe's backups it is moved
+    /// into the backup instead of packed: instant and no extra space, even for a 50 GB
+    /// game. Elsewhere it is packed like any other folder.
+    pub fn remove_app_folder(&mut self, folder: &Path) -> Result<(), String> {
+        self.remove_with(&Target::Path(folder.to_path_buf()), false, true)
+    }
+
+    fn remove_with(
+        &mut self,
+        target: &Target,
+        allow_user_data: bool,
+        move_folder: bool,
+    ) -> Result<(), String> {
         let id = self.session.id.clone();
         let shown = target.display();
 
@@ -93,6 +109,18 @@ impl<'a> Remover<'a> {
 
         let n = self.session.items.len() + 1;
         let dir = self.session.dir();
+        // Where a moved folder goes; `None` when the folder is packed instead.
+        let moved_to = match target {
+            Target::Path(path)
+                if move_folder
+                    && !self.dry_run
+                    && path.is_dir()
+                    && backup::same_drive(path, &dir) =>
+            {
+                Some(format!("files\\{n}.folder"))
+            }
+            _ => None,
+        };
         // A dry run measures but writes no backup: it changes nothing at all.
         let (kind, backup_rel, size, label) = match target {
             Target::RegistryKey(raw) => {
@@ -136,13 +164,19 @@ impl<'a> Remover<'a> {
                 } else {
                     ItemKind::File
                 };
-                let rel = format!("files\\{n}.tar.zst");
-                let size = if self.dry_run {
-                    crate::apps::size::dir_size(path).max(meta.len())
+                if let Some(rel) = &moved_to {
+                    // Moved in the delete step below, after the audit line.
+                    let size = crate::apps::size::dir_size(path);
+                    (kind, rel.clone(), size, None)
                 } else {
-                    backup::pack_path(path, &dir.join(&rel))?
-                };
-                (kind, rel, size, None)
+                    let rel = format!("files\\{n}.tar.zst");
+                    let size = if self.dry_run {
+                        crate::apps::size::dir_size(path).max(meta.len())
+                    } else {
+                        backup::pack_path(path, &dir.join(&rel))?
+                    };
+                    (kind, rel, size, None)
+                }
             }
             Target::Service(name) => {
                 let svc = service::get(name).ok_or_else(|| format!("{shown} no longer exists"))?;
@@ -180,7 +214,11 @@ impl<'a> Remover<'a> {
         let action = if self.dry_run { "dry-run" } else { "delete" };
         audit(&id, &format!("{action}:start"), &shown, Ok(()))?;
 
-        let result = if self.dry_run { Ok(()) } else { delete(target) };
+        let result = match (&moved_to, target) {
+            _ if self.dry_run => Ok(()),
+            (Some(rel), Target::Path(path)) => backup::move_aside(path, &dir.join(rel)),
+            _ => delete(target),
+        };
         audit(
             &id,
             action,
@@ -192,7 +230,9 @@ impl<'a> Remover<'a> {
             kind,
             target: shown,
             label,
-            backup: (!self.dry_run).then_some(backup_rel),
+            // A folder that could not be moved is untouched and has no backup.
+            backup: (!self.dry_run && !(moved_to.is_some() && result.is_err()))
+                .then_some(backup_rel),
             size_bytes: size,
             removed: !self.dry_run && result.is_ok(),
             restored: false,

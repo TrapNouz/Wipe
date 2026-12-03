@@ -132,6 +132,34 @@ export async function mockUninstall(id: string, onProgress: (p: UninstallProgres
     undoneAt: null,
   };
   const emit = (phase: UninstallProgress["phase"]) => onProgress({ phase, session: structuredClone(s) });
+  // Portable apps: Wipe moves the folder into the backup itself, like the backend.
+  if (source === "portable") {
+    s.registryKeys = [];
+    s.restorePoint = { status: "skipped", reason: "Wipe keeps a backup of the folder instead" };
+    s.uninstaller = { status: "notRun", command: `Remove the folder ${s.installLocation}`, exitCode: null, message: null };
+    emit("uninstalling");
+    await sleep(900);
+    emit("verifying");
+    await sleep(400);
+    const removed = !settings.dryRun;
+    if (removed) {
+      s.items.push({
+        kind: "folder",
+        target: s.installLocation ?? "",
+        label: null,
+        backup: "files\\1.folder",
+        sizeBytes: 1_240_000_000,
+        removed: true,
+        restored: false,
+        error: null,
+      });
+    }
+    s.uninstaller = { ...s.uninstaller, status: removed ? "removed" : "dryRun" };
+    s.finishedAt = Math.floor(Date.now() / 1000);
+    sessions.unshift(s);
+    emit("done");
+    return structuredClone(s);
+  }
   if (settings.createRestorePoint && !settings.dryRun) {
     emit("restorePoint");
     await sleep(1100);

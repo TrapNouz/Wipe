@@ -55,6 +55,14 @@ pub fn remaining_keys(session: &Session) -> Vec<String> {
 
 /// Work out the outcome from what is left on the machine.
 pub fn status(session: &Session) -> UninstallStatus {
+    // A portable app is its folder.
+    if session.source == AppSource::Portable {
+        return if folder_is_gone(session) {
+            UninstallStatus::Removed
+        } else {
+            UninstallStatus::StillInstalled
+        };
+    }
     let still_there = if session.source == AppSource::Store {
         store_package_present(session)
     } else {

@@ -230,9 +230,74 @@ pub fn unpack_to(archive: &Path, target: &Path, is_file: bool) -> Result<Unzippe
     Ok(result)
 }
 
-/// Restore a file or folder backup in either format.
+/// True when `a` and `b` are on the same drive, so a folder can be moved between them
+/// without copying.
+pub fn same_drive(a: &Path, b: &Path) -> bool {
+    let drive = |p: &Path| match p.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
+        _ => None,
+    };
+    drive(a).is_some_and(|d| Some(d) == drive(b))
+}
+
+/// Back up a folder by moving it to `dest` (on the same drive): instant, and it takes
+/// no extra space, where packing a 50 GB game would take many minutes. The move is one
+/// rename, so the folder is either all moved or not touched.
+pub fn move_aside(folder: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create the backup: {e}"))?;
+    }
+    std::fs::rename(folder, dest).map_err(|e| match e.raw_os_error() {
+        Some(5) => format!(
+            "Windows refused to move {}: access is denied. Close the app and try again",
+            folder.display()
+        ),
+        _ => format!("Could not move {}: {e}", folder.display()),
+    })
+}
+
+/// Put a folder moved by [`move_aside`] back. When something is at `target` again (the
+/// app was reinstalled), only the files missing there are moved back.
+fn restore_moved(backup: &Path, target: &Path) -> Result<Unzipped, String> {
+    let fail = |e: &dyn std::fmt::Display| format!("Restore of {} failed: {e}", target.display());
+    let files = WalkDir::new(backup)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+        .count();
+    if !target.exists() {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| fail(&e))?;
+        }
+        std::fs::rename(backup, target).map_err(|e| fail(&e))?;
+        return Ok(Unzipped {
+            restored: files,
+            skipped: 0,
+        });
+    }
+    let mut result = Unzipped::default();
+    for entry in WalkDir::new(backup).into_iter().filter_map(Result::ok) {
+        let Ok(rel) = entry.path().strip_prefix(backup) else {
+            continue;
+        };
+        let dest = target.join(rel);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&dest).map_err(|e| fail(&e))?;
+        } else if dest.exists() {
+            result.skipped += 1;
+        } else {
+            std::fs::rename(entry.path(), &dest).map_err(|e| fail(&e))?;
+            result.restored += 1;
+        }
+    }
+    Ok(result)
+}
+
+/// Restore a file or folder backup in any format.
 pub fn restore_path(backup: &Path, target: &Path, is_file: bool) -> Result<Unzipped, String> {
-    if is_packed(backup) {
+    if backup.is_dir() {
+        restore_moved(backup, target)
+    } else if is_packed(backup) {
         unpack_to(backup, target, is_file)
     } else {
         unzip_to(backup, target, is_file)

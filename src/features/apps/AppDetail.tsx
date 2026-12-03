@@ -33,8 +33,8 @@ export function AppDetail({
   const command = app.quietUninstallString ?? app.uninstallString;
   const blocked = app.isSystem
     ? "System components are managed by Windows."
-    : app.source === "portable"
-      ? "Portable apps can't be removed yet."
+    : app.source === "portable" && !app.installLocation
+      ? "Wipe doesn't know this app's folder."
       : null;
 
   return (

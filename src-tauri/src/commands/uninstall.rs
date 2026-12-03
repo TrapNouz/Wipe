@@ -28,12 +28,13 @@ pub async fn uninstall_app(
         .get(&id)
         .ok_or("This app is no longer in the list. Refresh and try again.")?;
     let icon = apps.cached_icon(&id).flatten();
+    let all = apps.all();
     let settings = settings.get();
     let control = control.inner().clone();
     let busy = control.start()?;
     spawn_blocking(move || {
         let _busy = busy;
-        uninstall::run(&app, icon, &settings, &control, &|phase, session| {
+        uninstall::run(&app, &all, icon, &settings, &control, &|phase, session| {
             let _ = on_progress.send(Progress {
                 phase,
                 session: session.clone(),

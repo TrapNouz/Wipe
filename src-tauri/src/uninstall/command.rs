@@ -1,5 +1,7 @@
 //! Which uninstaller to run for an app.
 
+use std::path::PathBuf;
+
 use crate::apps::model::{AppSource, InstalledApp};
 use crate::paths;
 
@@ -9,9 +11,11 @@ pub enum Plan {
     Command(String),
     /// Remove a Store package.
     Store { full_name: String },
+    /// A portable app: Wipe removes its folder itself (with a backup).
+    Folder(PathBuf),
     /// The command points at a file that no longer exists.
     Missing(String),
-    /// Nothing to run (portable apps, entries without an uninstaller).
+    /// Nothing to run (entries without an uninstaller).
     None,
 }
 
@@ -20,6 +24,7 @@ impl Plan {
         match self {
             Plan::Command(c) | Plan::Missing(c) => Some(c.clone()),
             Plan::Store { full_name } => Some(format!("Remove Store package {full_name}")),
+            Plan::Folder(dir) => Some(format!("Remove the folder {}", dir.display())),
             Plan::None => None,
         }
     }
@@ -38,6 +43,12 @@ pub fn plan(app: &InstalledApp) -> Plan {
             .package_full_name
             .clone()
             .map_or(Plan::None, |full_name| Plan::Store { full_name });
+    }
+    if app.source == AppSource::Portable {
+        return app
+            .install_location
+            .clone()
+            .map_or(Plan::None, Plan::Folder);
     }
     let command = app
         .uninstall_string

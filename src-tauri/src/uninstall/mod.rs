@@ -68,8 +68,11 @@ pub enum Phase {
 }
 
 /// Uninstall `app`. `emit` is called as each phase starts, with the session so far.
+/// `apps` (every installed app) is for the safety rules when Wipe removes a portable
+/// app's folder itself.
 pub fn run(
     app: &InstalledApp,
+    apps: &[InstalledApp],
     icon: Option<String>,
     settings: &Settings,
     control: &UninstallControl,
@@ -80,7 +83,9 @@ pub fn run(
     session.uninstaller.command = plan.describe();
 
     let runnable = matches!(plan, Plan::Command(_) | Plan::Store { .. });
-    session.restore_point = if !runnable {
+    session.restore_point = if matches!(plan, Plan::Folder(_)) {
+        skipped("Wipe keeps a backup of the folder instead")
+    } else if !runnable {
         skipped("There is no uninstaller to run")
     } else if settings.dry_run {
         skipped("Dry run")
@@ -94,9 +99,26 @@ pub fn run(
 
     emit(Phase::Uninstalling, &session);
     let finished = match (&plan, settings.dry_run) {
-        (Plan::Command(_) | Plan::Store { .. }, true) => {
+        (Plan::Command(_) | Plan::Store { .. } | Plan::Folder(_), true) => {
             set(&mut session, UninstallStatus::DryRun, None);
             None
+        }
+        (Plan::Folder(folder), false) => {
+            // Same rules, backup and audit log as every other deletion.
+            let guard = Guard::new(apps, &app.id);
+            let result = Remover::new(&mut session, &guard).remove_app_folder(folder);
+            match result {
+                Ok(()) => Some(Finished::Exited(None)),
+                Err(e) => {
+                    let message = if e.starts_with("In use by a running program") {
+                        format!("Close {} and try again. {e}", app.name)
+                    } else {
+                        e
+                    };
+                    set(&mut session, UninstallStatus::Failed, Some(message));
+                    None
+                }
+            }
         }
         (Plan::Missing(_), _) => {
             set(
@@ -360,7 +382,7 @@ mod tests {
             )
         });
         let app = full.app();
-        let s = run(&app, None, &settings(false), &control, &emit).unwrap();
+        let s = run(&app, &[], None, &settings(false), &control, &emit).unwrap();
         assert_eq!(
             s.uninstaller.status,
             UninstallStatus::Removed,
@@ -377,7 +399,7 @@ mod tests {
         let dry = Fixture::new("dry", |key, _| {
             format!(r#""{}" /c reg delete "{key}" /f"#, cmd())
         });
-        let s = run(&dry.app(), None, &settings(true), &control, &emit).unwrap();
+        let s = run(&dry.app(), &[], None, &settings(true), &control, &emit).unwrap();
         assert_eq!(s.uninstaller.status, UninstallStatus::DryRun);
         assert!(dry.key_exists());
 
@@ -386,7 +408,7 @@ mod tests {
             format!(r#""{}" /c rmdir /s /q "{}""#, cmd(), dir.display())
         });
         let app = left.app();
-        let mut s = run(&app, None, &settings(false), &control, &emit).unwrap();
+        let mut s = run(&app, &[], None, &settings(false), &control, &emit).unwrap();
         assert_eq!(s.uninstaller.status, UninstallStatus::EntryLeftBehind);
         assert!(left.key_exists());
 
@@ -414,6 +436,137 @@ mod tests {
 
         drop((full, dry, left));
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    fn portable(folder: &std::path::Path) -> InstalledApp {
+        InstalledApp {
+            id: format!("portable:{}", crate::paths::key(folder)),
+            name: "WipePortableFixture".into(),
+            publisher: None,
+            version: None,
+            install_date: None,
+            size_bytes: None,
+            install_location: Some(folder.to_path_buf()),
+            location_inferred: false,
+            source: crate::apps::model::AppSource::Portable,
+            is_system: false,
+            uninstall_string: None,
+            quiet_uninstall_string: None,
+            product_code: None,
+            registry_keys: vec![],
+            package_full_name: None,
+            package_family_name: None,
+            icon_source: None,
+        }
+    }
+
+    #[test]
+    #[ignore = "uses Wipe's data folder; run with --ignored --test-threads=1"]
+    fn portable_app_is_moved_into_its_backup_and_undone() {
+        let data = std::env::temp_dir().join(format!("wipe-pdata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        // SAFETY: this ignored test runs alone (`--ignored --test-threads=1`).
+        unsafe { std::env::set_var("WIPE_DATA_DIR", &data) };
+        let folder =
+            std::env::temp_dir().join(format!("WipePortableFixture{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("data")).unwrap();
+        std::fs::write(folder.join("app.exe"), "fake exe").unwrap();
+        std::fs::write(folder.join(r"data\save.dat"), "save").unwrap();
+        let app = portable(&folder);
+        let control = UninstallControl::default();
+        let emit = |_: Phase, _: &Session| {};
+        assert_eq!(command::plan(&app), Plan::Folder(folder.clone()));
+
+        // A dry run touches nothing.
+        let s = run(
+            &app,
+            std::slice::from_ref(&app),
+            None,
+            &settings(true),
+            &control,
+            &emit,
+        )
+        .unwrap();
+        assert_eq!(s.uninstaller.status, UninstallStatus::DryRun);
+        assert!(folder.join("app.exe").exists());
+
+        // While the app runs (a file is open), nothing is moved.
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _open = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(folder.join("app.exe"))
+                .unwrap();
+            let s = run(
+                &app,
+                std::slice::from_ref(&app),
+                None,
+                &settings(false),
+                &control,
+                &emit,
+            )
+            .unwrap();
+            assert_eq!(s.uninstaller.status, UninstallStatus::Failed);
+            let msg = s.uninstaller.message.unwrap_or_default();
+            assert!(msg.starts_with("Close WipePortableFixture"), "{msg}");
+            assert!(folder.join(r"data\save.dat").exists());
+            assert!(s.items.iter().all(|i| i.backup.is_none()));
+        }
+
+        // The real thing: the folder is moved into the backup, not packed.
+        let mut s = run(
+            &app,
+            std::slice::from_ref(&app),
+            None,
+            &settings(false),
+            &control,
+            &emit,
+        )
+        .unwrap();
+        assert_eq!(
+            s.uninstaller.status,
+            UninstallStatus::Removed,
+            "{:?}",
+            s.uninstaller
+        );
+        assert!(!folder.exists());
+        let item = &s.items[0];
+        assert!(item.removed && item.size_bytes > 0);
+        let backup = s.dir().join(item.backup.as_ref().unwrap());
+        assert!(backup.join(r"data\save.dat").exists(), "moved as a folder");
+
+        // Undo moves it back.
+        let report = remover::undo(&mut s).unwrap();
+        assert_eq!(report.restored, 1, "{:?}", report.errors);
+        assert_eq!(
+            std::fs::read_to_string(folder.join(r"data\save.dat")).unwrap(),
+            "save"
+        );
+        assert!(!backup.exists());
+
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn restoring_a_moved_folder_keeps_files_that_came_back() {
+        let root = std::env::temp_dir().join(format!("wipe-moved-{}", std::process::id()));
+        let backup = root.join("backup");
+        let target = root.join("App");
+        std::fs::create_dir_all(backup.join("sub")).unwrap();
+        std::fs::write(backup.join("a.txt"), "old").unwrap();
+        std::fs::write(backup.join(r"sub\b.txt"), "old").unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("a.txt"), "new").unwrap();
+        let r = crate::clean::backup::restore_path(&backup, &target, false).unwrap();
+        assert_eq!((r.restored, r.skipped), (1, 1));
+        assert_eq!(
+            std::fs::read_to_string(target.join("a.txt")).unwrap(),
+            "new"
+        );
+        assert!(target.join(r"sub\b.txt").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
