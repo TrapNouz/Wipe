@@ -76,6 +76,7 @@ pub async fn remove_leftover_entry(
     let app = apps.get(&app_id);
     let icon = apps.cached_icon(&app_id).flatten();
     let dry_run = settings.get().dry_run;
+    let backups = settings.get().keep_backups != crate::settings::KeepBackups::Never;
     spawn_blocking(move || {
         let is_new = session_id.is_none();
         let mut session = match session_id {
@@ -90,7 +91,7 @@ pub async fn remove_leftover_entry(
         if session.app_id != app_id {
             return Err("This History entry belongs to another app".into());
         }
-        let result = uninstall::remove_entries(&mut session, &all);
+        let result = uninstall::remove_entries(&mut session, &all, backups);
         if is_new && session.items.is_empty() {
             // Nothing happened: do not leave an empty entry in History.
             let _ = std::fs::remove_dir_all(session.dir());

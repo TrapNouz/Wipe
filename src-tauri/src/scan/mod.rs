@@ -108,7 +108,70 @@ pub fn can_scan(session: &Session) -> bool {
                 | UninstallStatus::EntryLeftBehind
                 | UninstallStatus::UninstallerMissing
                 | UninstallStatus::DryRun
+                | UninstallStatus::NotInstalled
         )
+}
+
+/// An app that is not installed, to look for its leftovers by name: one removed
+/// outside Wipe, or one whose History entry was deleted. Refused when the name is too
+/// short or generic to search for, or when an installed app has this name.
+pub fn by_name(
+    name: &str,
+    publisher: Option<&str>,
+    installed: &[InstalledApp],
+) -> Result<InstalledApp, String> {
+    let name = name.trim();
+    let publisher = publisher.map(str::trim).filter(|p| !p.is_empty());
+    let names = AppNames::new(name, publisher);
+    if name.chars().count() < 3 || names.exact.is_empty() {
+        return Err(format!(
+            "\"{name}\" is too short or too common to search for. Type the app's full name."
+        ));
+    }
+    if let Some(app) = installed
+        .iter()
+        .find(|a| names.matches(&a.name) == Some(Match::Exact))
+    {
+        return Err(format!(
+            "{} is installed. Uninstall it from Apps; Wipe then looks for its leftovers.",
+            app.name
+        ));
+    }
+    Ok(InstalledApp {
+        id: format!("name:{}", name.to_lowercase()),
+        name: name.to_string(),
+        publisher: publisher.map(String::from),
+        version: None,
+        install_date: None,
+        size_bytes: None,
+        install_location: None,
+        location_inferred: false,
+        source: AppSource::Desktop,
+        is_system: false,
+        uninstall_string: None,
+        quiet_uninstall_string: None,
+        product_code: None,
+        registry_keys: Vec::new(),
+        package_full_name: None,
+        package_family_name: None,
+        icon_source: None,
+    })
+}
+
+/// The app came back since this session (reinstalled): its uninstall entries or its
+/// folder exist again. A scan from History would then offer its live files, so Wipe
+/// refuses. Sessions whose outcome was never "gone" are left as they were.
+pub fn reinstalled(session: &Session) -> bool {
+    if session.dry_run {
+        return false;
+    }
+    match session.uninstaller.status {
+        // Never installed through an entry Wipe knows: `by_name` checks installed apps.
+        UninstallStatus::NotInstalled => false,
+        UninstallStatus::Removed => verify::status(session) == UninstallStatus::StillInstalled,
+        UninstallStatus::EntryLeftBehind => !verify::folder_is_gone(session),
+        _ => false,
+    }
 }
 
 /// The last scan of each session, so cleaning acts on ids instead of paths from the UI.
@@ -774,12 +837,14 @@ pub struct CleanReport {
 
 /// Remove the chosen findings through the audited remover. Risky ones must also be in
 /// `confirmed`. Deepest paths go first, so a folder is removed after what is inside it.
+/// `backups` is false when the user set backups to "never".
 pub fn clean(
     mut session: Session,
     findings: &[Finding],
     selected: &[String],
     confirmed: &[String],
     apps: &[InstalledApp],
+    backups: bool,
 ) -> Result<CleanReport, String> {
     if !can_scan(&session) {
         return Err("This uninstall can no longer be cleaned up".into());
@@ -795,7 +860,7 @@ pub fn clean(
     let mut not_removed = Vec::new();
     let guard = Guard::new(apps, &session.app_id);
     {
-        let mut remover = Remover::new(&mut session, &guard);
+        let mut remover = Remover::new(&mut session, &guard).with_backups(backups);
         for f in chosen {
             let confirmed_risky = confirmed.contains(&f.id);
             let refusal = if f.tier == Tier::Risky && !confirmed_risky {
@@ -880,6 +945,53 @@ mod tests {
         assert!(can_scan(&s));
         s.undone_at = Some(1);
         assert!(!can_scan(&s));
+    }
+
+    fn installed(name: &str) -> InstalledApp {
+        let mut app = by_name(name, None, &[]).unwrap();
+        app.id = format!("reg:test:{name}");
+        app
+    }
+
+    #[test]
+    fn looks_up_apps_by_name_only_when_none_is_installed() {
+        let app = by_name("  Ardia  ", Some("Ardia Labs"), &[installed("Other Tool")]).unwrap();
+        assert_eq!(app.name, "Ardia");
+        assert_eq!(app.id, "name:ardia");
+        assert_eq!(app.publisher.as_deref(), Some("Ardia Labs"));
+        assert!(app.install_location.is_none() && app.registry_keys.is_empty());
+        // An installed app of that name, written differently, is refused.
+        let err = by_name("ardia", None, &[installed("Ardia")]).unwrap_err();
+        assert!(err.contains("is installed"), "{err}");
+        // Names too short or common to search for.
+        assert!(by_name("ab", None, &[]).is_err());
+        assert!(by_name("   ", None, &[]).is_err());
+        assert!(by_name("Microsoft", None, &[]).is_err());
+    }
+
+    #[test]
+    fn an_app_that_came_back_is_not_scanned_from_history() {
+        let dir = std::env::temp_dir().join(format!("wipe-reinstalled-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A portable app is its folder: there again means installed again.
+        let mut s = session("Tool", None, Some(dir.clone()));
+        s.source = AppSource::Portable;
+        assert!(reinstalled(&s));
+        s.dry_run = true;
+        assert!(!reinstalled(&s), "a dry run never removed it");
+        s.dry_run = false;
+        // An entry left behind with its folder back: reinstalled.
+        s.source = AppSource::Desktop;
+        s.uninstaller.status = UninstallStatus::EntryLeftBehind;
+        assert!(reinstalled(&s));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!reinstalled(&s));
+        s.source = AppSource::Portable;
+        s.uninstaller.status = UninstallStatus::Removed;
+        assert!(!reinstalled(&s));
+        // A desktop app with no entries left is gone.
+        s.source = AppSource::Desktop;
+        assert!(!reinstalled(&s));
     }
 
     #[test]
@@ -1018,7 +1130,7 @@ mod tests {
             .filter(|f| f.target.contains("WipeScan"))
             .map(|f| f.id.clone())
             .collect();
-        let unconfirmed = clean(s.clone(), &findings, &selected, &[], &[]).unwrap();
+        let unconfirmed = clean(s.clone(), &findings, &selected, &[], &[], true).unwrap();
         assert!(
             unconfirmed
                 .not_removed
@@ -1033,7 +1145,7 @@ mod tests {
         assert!(fx.dirs[2].exists(), "unconfirmed Risky folder kept");
 
         let vendor_only = vec![risky_vendor.id.clone()];
-        let report = clean(s, &findings, &vendor_only, &vendor_only, &[]).unwrap();
+        let report = clean(s, &findings, &vendor_only, &vendor_only, &[], true).unwrap();
         assert_eq!(report.removed, 1, "{:?}", report.not_removed);
         assert!(!fx.dirs[2].exists());
 
@@ -1208,7 +1320,7 @@ mod tests {
             .filter(|f| ids.contains(&f.id) && !f.needs_admin)
             .map(|f| f.id.clone())
             .collect();
-        let report = clean(s, &findings, &removable, &[], &[]).unwrap();
+        let report = clean(s, &findings, &removable, &[], &[], true).unwrap();
         assert!(report.not_removed.is_empty(), "{:?}", report.not_removed);
         assert!(!fx.dir.exists());
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);

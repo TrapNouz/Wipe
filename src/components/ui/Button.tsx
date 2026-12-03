@@ -19,9 +19,12 @@ export function Button({
   autoFocus,
   wide,
   layoutId,
+  type = "button",
   children,
 }: {
   variant?: Variant;
+  /** "submit" sends the form it is in (Enter does too). */
+  type?: "button" | "submit";
   onClick?: () => void;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -33,7 +36,7 @@ export function Button({
 }) {
   return (
     <motion.button
-      type="button"
+      type={type}
       onClick={onClick}
       disabled={disabled}
       autoFocus={autoFocus}

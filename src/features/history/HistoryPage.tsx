@@ -2,16 +2,20 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { inTauri, ipc, type HistoryEntry, type UndoResult } from "../../lib/ipc";
-import { formatBytes, hue, pluralize } from "../../lib/format";
+import { formatBytes, pluralize, possessive } from "../../lib/format";
 import { spring } from "../../lib/motion";
 import { PageHeader } from "../../components/PageHeader";
 import { EmptyState } from "../../components/EmptyState";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { SkeletonRows } from "../../components/ui/Skeleton";
-import { CheckIcon, FolderIcon, HistoryIcon, TrashIcon, UndoIcon } from "../../components/icons";
+import { CheckIcon, FolderIcon, HistoryIcon, SearchIcon, TrashIcon, UndoIcon } from "../../components/icons";
 import { toast } from "../../lib/toast";
 import { toneClass, type Tone } from "../uninstall/copy";
+import { FindByNameSheet } from "./FindByNameSheet";
+import { LeftoverScanSheet } from "./LeftoverScanSheet";
+import { scannable, scanTargets } from "./scanTargets";
+import { SessionIcon } from "./SessionIcon";
 
 const historyKey = ["history"] as const;
 
@@ -21,8 +25,13 @@ export function HistoryPage() {
   const [undoing, setUndoing] = useState<HistoryEntry | null>(null);
   /** An entry to delete, or "all". */
   const [deleting, setDeleting] = useState<HistoryEntry | "all" | null>(null);
+  /** Entries to look for leftovers of: one, or every uninstalled app ("Scan all"). */
+  const [scanning, setScanning] = useState<HistoryEntry[] | null>(null);
+  /** Look for the leftovers of an app that isn't listed anywhere, by name. */
+  const [finding, setFinding] = useState(false);
   const entries = history.data ?? [];
   const backupBytes = entries.reduce((sum, e) => sum + e.backupBytes, 0);
+  const scanAll = scanTargets(entries);
 
   return (
     <div className="flex h-full flex-col">
@@ -36,12 +45,24 @@ export function HistoryPage() {
             : "Loading…"
         }
         actions={
-          entries.length > 0 && (
-            <Button onClick={() => setDeleting("all")}>
-              <TrashIcon size={14} strokeWidth={2} />
-              Delete all
+          <>
+            <Button onClick={() => setFinding(true)}>
+              <SearchIcon size={14} strokeWidth={2} />
+              Find by name
             </Button>
-          )
+            {scanAll.length > 0 && (
+              <Button onClick={() => setScanning(scanAll)}>
+                <SearchIcon size={14} strokeWidth={2} />
+                Scan all for leftovers
+              </Button>
+            )}
+            {entries.length > 0 && (
+              <Button onClick={() => setDeleting("all")}>
+                <TrashIcon size={14} strokeWidth={2} />
+                Delete all
+              </Button>
+            )}
+          </>
         }
       />
       {history.isPending ? (
@@ -63,12 +84,21 @@ export function HistoryPage() {
               index={i}
               onUndo={() => setUndoing(entry)}
               onDelete={() => setDeleting(entry)}
+              onScan={scannable(entry) ? () => setScanning([entry]) : undefined}
             />
           ))}
         </ul>
       )}
       <AnimatePresence>
         {undoing && <UndoSheet key={undoing.id} entry={undoing} onClose={() => setUndoing(null)} />}
+        {finding && <FindByNameSheet key="find" onClose={() => setFinding(false)} />}
+        {scanning && (
+          <LeftoverScanSheet
+            key={scanning.map((e) => e.id).join("|")}
+            targets={scanning}
+            onClose={() => setScanning(null)}
+          />
+        )}
         {deleting && (
           <DeleteSheet
             key={deleting === "all" ? "all" : deleting.id}
@@ -95,6 +125,8 @@ function badge(e: HistoryEntry): { label: string; tone: Tone } {
       return { label: "Entry left behind", tone: "warning" };
     case "uninstallerMissing":
       return { label: "Uninstaller missing", tone: "warning" };
+    case "notInstalled":
+      return { label: "Leftovers looked for", tone: "neutral" };
     case "failed":
       return { label: "Failed", tone: "danger" };
     default:
@@ -102,21 +134,26 @@ function badge(e: HistoryEntry): { label: string; tone: Tone } {
   }
 }
 
-const canUndo = (e: HistoryEntry) => !e.undoneAt && e.items.some((i) => i.removed && !i.restored);
+const canUndo = (e: HistoryEntry) =>
+  !e.undoneAt && e.items.some((i) => i.removed && !i.restored && i.backup !== null);
 
 function HistoryRow({
   entry,
   index,
   onUndo,
   onDelete,
+  onScan,
 }: {
   entry: HistoryEntry;
   index: number;
   onUndo: () => void;
   onDelete: () => void;
+  /** Look for what the app left behind; only for apps that were really removed. */
+  onScan?: () => void;
 }) {
   const b = badge(entry);
   const removed = entry.items.filter((i) => i.removed).length;
+  const backedUp = entry.items.some((i) => i.removed && i.backup !== null);
   const when = new Date(entry.startedAt * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
   return (
@@ -136,12 +173,27 @@ function HistoryRow({
             <>
               <span className="text-label-3">·</span>
               <span>
-                {pluralize(removed, "item")} backed up ({formatBytes(entry.backupBytes)})
+                {backedUp
+                  ? `${pluralize(removed, "item")} backed up (${formatBytes(entry.backupBytes)})`
+                  : `${pluralize(removed, "item")} removed · no backup`}
               </span>
             </>
           )}
         </div>
       </div>
+      {onScan && (
+        <motion.button
+          type="button"
+          aria-label={`Look for ${possessive(entry.appName)} leftovers`}
+          title="Look for leftovers"
+          whileTap={{ scale: 0.9 }}
+          transition={spring.snappy}
+          onClick={onScan}
+          className="flex size-8 items-center justify-center rounded-[9px] text-label-2 hover:bg-fill hover:text-accent"
+        >
+          <SearchIcon size={16} />
+        </motion.button>
+      )}
       {inTauri && (
         <motion.button
           type="button"
@@ -173,19 +225,6 @@ function HistoryRow({
         </Button>
       )}
     </motion.li>
-  );
-}
-
-function SessionIcon({ name, icon }: { name: string; icon: string | null }) {
-  if (icon) return <img src={icon} alt="" draggable={false} className="size-10 shrink-0 object-contain" />;
-  const h = hue(name);
-  return (
-    <span
-      className="flex size-10 shrink-0 items-center justify-center rounded-[24%] text-[17px] font-semibold text-white"
-      style={{ background: `linear-gradient(145deg, hsl(${h} 70% 62%), hsl(${(h + 30) % 360} 65% 48%))` }}
-    >
-      {name.trim().charAt(0).toUpperCase() || "?"}
-    </span>
   );
 }
 

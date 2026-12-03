@@ -56,7 +56,9 @@ export type UninstallStatus =
   | "entryLeftBehind"
   | "uninstallerMissing"
   | "noUninstaller"
-  | "failed";
+  | "failed"
+  /** Looked for by name: the app was not installed, only its leftovers were looked for. */
+  | "notInstalled";
 
 export interface RemovedItem {
   kind: "registryKey" | "registryValue" | "file" | "folder" | "service" | "task" | "firewallRule";
@@ -232,6 +234,12 @@ export const ipc = {
     return invoke<Finding[]>("scan_leftovers", { sessionId, deep, onProgress: channel });
   },
 
+  /** Start a History entry for an app that is not installed, to look for its leftovers by name. */
+  scanByName: async (name: string, publisher: string | null): Promise<Session> =>
+    useMock
+      ? (await mock()).mockScanByName(name, publisher)
+      : invoke<Session>("scan_by_name", { name, publisher }),
+
   /** Remove chosen leftovers by id. Risky ones must also be in `confirmed`. */
   cleanLeftovers: async (sessionId: string, ids: string[], confirmed: string[]): Promise<CleanReport> =>
     useMock
@@ -253,6 +261,12 @@ export const ipc = {
   /** Size of one entry's backups on disk. */
   historySize: async (id: string): Promise<number> =>
     useMock ? (await mock()).mockHistorySize(id) : invoke<number>("history_size", { id }),
+
+  /** Delete one entry's backups but keep the entry (no Undo). Resolves with the bytes freed. */
+  historyDiscardBackup: async (id: string): Promise<number> =>
+    useMock
+      ? (await mock()).mockHistoryDiscardBackup(id)
+      : invoke<number>("history_discard_backup", { id }),
 
   /** Delete one entry and its backups for good. Resolves with the bytes freed. */
   historyDelete: async (id: string): Promise<number> =>

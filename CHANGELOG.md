@@ -6,6 +6,30 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Portable apps can be uninstalled: Wipe removes their folder. It is moved into the
+  backup in one step (packed when it is on another drive), so Undo puts it back.
+- History can look for leftovers of apps uninstalled earlier: a search button on each
+  entry, and "Scan all for leftovers" for every uninstalled app at once. Each app's
+  leftovers are cleaned in its own entry, so Undo works per app. An app installed again
+  since is not scanned.
+- "Find by name" looks for the leftovers of an app that isn't in Apps or History (removed
+  outside Wipe). A search in Apps with no results offers it too. Names that are too short
+  or common, or that belong to an installed app, are refused.
+
+### Changed
+
+- The app and taskbar icon is the Wipe mark instead of the default Tauri logo.
+
+### Fixed
+
+- With "After an uninstall" set to Never (formerly Delete), Wipe no longer backs up
+  everything first only to delete it, and the History entry stays. Nothing is backed up,
+  History lists what was removed, and the setting says it can't be undone.
+- Deleting a backup when asked keeps the History entry (without Undo) instead of
+  removing it.
+
 ## [0.3.1] - 2026-12-03
 
 ### Added

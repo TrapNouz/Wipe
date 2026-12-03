@@ -9,7 +9,9 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SkeletonRows } from "../../components/ui/Skeleton";
 import { Switch } from "../../components/ui/Switch";
 import { CountUp } from "../../components/ui/CountUp";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, possessive } from "../../lib/format";
+import { Button } from "../../components/ui/Button";
+import { FindByNameSheet } from "../history/FindByNameSheet";
 import { spring } from "../../lib/motion";
 import { useQueryClient } from "@tanstack/react-query";
 import { UninstallSheet } from "../uninstall/UninstallSheet";
@@ -52,6 +54,8 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
   const [showSystem, setShowSystem] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [uninstalling, setUninstalling] = useState<InstalledApp | null>(null);
+  /** A name searched for that isn't installed: look for its leftovers. */
+  const [finding, setFinding] = useState<string | null>(null);
   const client = useQueryClient();
   const [spins, setSpins] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -162,7 +166,19 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
             <EmptyState
               icon={SearchIcon}
               title={deferredQuery ? `No results for “${deferredQuery}”` : "Nothing here"}
-              message={deferredQuery ? "Check the spelling or try another name." : config.empty}
+              message={
+                deferredQuery
+                  ? "Check the spelling or try another name. If the app is already gone, Wipe can still look for what it left behind."
+                  : config.empty
+              }
+              action={
+                deferredQuery.trim().length >= 3 ? (
+                  <Button onClick={() => setFinding(deferredQuery.trim())}>
+                    <SearchIcon size={14} strokeWidth={2} />
+                    Look for {possessive(deferredQuery.trim())} leftovers
+                  </Button>
+                ) : undefined
+              }
             />
           </div>
         ) : (
@@ -181,6 +197,7 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
         </AnimatePresence>
         <AnimatePresence>
           {uninstalling && <UninstallSheet key={uninstalling.id} app={uninstalling} onClose={finishUninstall} />}
+          {finding !== null && <FindByNameSheet key="find" initialName={finding} onClose={() => setFinding(null)} />}
         </AnimatePresence>
       </div>
     </div>

@@ -25,6 +25,11 @@ uninstall is backed up and can be undone from the History screen.
   sources. A **Deep scan** (in Settings, or "Scan deeper" on the review screen) also
   searches every value under `SOFTWARE`, keys and folders one level down, and orphaned
   Windows Installer file records; what only it finds is Likely or Risky.
+- **Cleans up later too:** History can scan any app uninstalled earlier, or all of them at
+  once ("Scan all for leftovers"). "Find by name" looks for the leftovers of an app that
+  is already gone and isn't listed anywhere, such as one removed outside Wipe.
+- **Removes portable apps:** an app with no uninstaller is removed by moving its folder
+  into the backup, so Undo puts it back.
 - **Gets past locked keys:** when Wipe runs as administrator and a registry key refuses
   even that, Wipe backs it up, takes ownership of it and removes it. Only keys the
   safety rules allow are unlocked.
@@ -43,8 +48,9 @@ uninstall is backed up and can be undone from the History screen.
     made before anything is removed. Every deletion is logged.
   - Backups are small: one zstd-compressed archive per item, often under half the size
     of a zip. After each uninstall Wipe asks whether to keep the backup in History (for
-    Undo) or delete it; Settings can make it always keep or always delete. History
-    entries can be deleted one by one or all at once.
+    Undo) or delete it; Settings can make it always keep or never back up (faster, no
+    Undo, History still lists what was removed). History entries can be deleted one by
+    one or all at once.
   - Dry-run mode shows what would be removed without removing it.
 - **Feels native:** a design in the spirit of macOS, with Mica, and light and dark mode
   that follow Windows. Everything moves with spring physics: the Uninstall button turns

@@ -30,14 +30,20 @@ export function LeftoverReview({
   sessionId,
   findings,
   dryRun,
+  backups = true,
   error,
   onKeep,
   onClean,
   onScanDeeper,
+  onReveal,
 }: {
   sessionId: string;
+  /** Replaces the default reveal (by `sessionId`), when findings come from several sessions. */
+  onReveal?: (f: Finding) => void;
   findings: Finding[];
   dryRun: boolean;
+  /** False when Settings turns backups off: removing can't be undone. */
+  backups?: boolean;
   error: string | null;
   onKeep: () => void;
   onClean: (ids: string[], confirmed: string[]) => void;
@@ -70,7 +76,7 @@ export function LeftoverReview({
     setAsking(null);
   };
   const clean = () => {
-    if (!dryRun && bytes > LARGE_BACKUP_BYTES && !askLarge) {
+    if (!dryRun && backups && bytes > LARGE_BACKUP_BYTES && !askLarge) {
       setAskLarge(true);
       return;
     }
@@ -106,7 +112,12 @@ export function LeftoverReview({
                   onToggle={(on) => toggle(f, on)}
                   onConfirm={() => confirmRisky(f.id)}
                   onCancelAsk={() => setAsking(null)}
-                  onReveal={inTauri ? () => void ipc.revealLeftover(sessionId, f.id) : undefined}
+                  backups={backups && !dryRun}
+                  onReveal={
+                    inTauri
+                      ? () => (onReveal ? onReveal(f) : void ipc.revealLeftover(sessionId, f.id))
+                      : undefined
+                  }
                 />
               ))}
             </Group>
@@ -167,7 +178,7 @@ export function LeftoverReview({
           >
             <p className="text-center text-[12px] text-label-2">
               {chosen.length
-                ? `${pluralize(chosen.length, "item")} selected · ${formatBytes(bytes)}${dryRun ? "" : " · backed up first"}`
+                ? `${pluralize(chosen.length, "item")} selected · ${formatBytes(bytes)}${dryRun ? "" : backups ? " · backed up first" : " · not backed up"}`
                 : "Nothing selected"}
             </p>
             <div className="mt-3 flex gap-2.5">
@@ -251,10 +262,12 @@ function Row({
   onConfirm,
   onCancelAsk,
   onReveal,
+  backups,
 }: {
   finding: Finding;
   checked: boolean;
   asking: boolean;
+  backups: boolean;
   onToggle: (on: boolean) => void;
   onConfirm: () => void;
   onCancelAsk: () => void;
@@ -319,7 +332,9 @@ function Row({
                 {f.userData
                   ? "It is in your own files and may hold your work."
                   : "Wipe is not sure it belonged to this app."}{" "}
-                Wipe keeps a backup you can restore from History.
+                {backups
+                  ? "Wipe keeps a backup you can restore from History."
+                  : "Backups are off in Settings, so this can't be undone."}
               </p>
               <div className="mt-2.5 flex gap-2">
                 <Button onClick={onCancelAsk} autoFocus>

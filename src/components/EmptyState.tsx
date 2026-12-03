@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { motion } from "framer-motion";
 import { spring } from "../lib/motion";
 
@@ -6,10 +6,13 @@ export function EmptyState({
   icon: Icon,
   title,
   message,
+  action,
 }: {
   icon: ComponentType<{ size?: number }>;
   title: string;
   message: string;
+  /** A button under the message. */
+  action?: ReactNode;
 }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-8 pb-16 text-center">
@@ -37,6 +40,16 @@ export function EmptyState({
       >
         {message}
       </motion.p>
+      {action && (
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...spring.smooth, delay: 0.2 }}
+          className="mt-4"
+        >
+          {action}
+        </motion.div>
+      )}
     </div>
   );
 }

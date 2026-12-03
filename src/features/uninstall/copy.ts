@@ -39,6 +39,8 @@ export function outcome(s: Session): { tone: Tone; title: string; detail: string
       return { tone: "danger", title: `Wipe couldn't uninstall ${name}`, detail: s.uninstaller.message };
     case "notRun":
       return { tone: "neutral", title: "Nothing ran", detail: s.uninstaller.message };
+    case "notInstalled":
+      return { tone: "neutral", title: `${name} isn't installed`, detail: "Wipe looked for its leftovers by name." };
   }
 }
 

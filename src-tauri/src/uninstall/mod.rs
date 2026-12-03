@@ -16,7 +16,7 @@ use crate::clean::guard::{Guard, Target};
 use crate::clean::remover::Remover;
 use crate::clean::restore;
 use crate::clean::session::{RestorePoint, Session, UninstallStatus, Uninstaller};
-use crate::settings::Settings;
+use crate::settings::{KeepBackups, Settings};
 use crate::time;
 use command::Plan;
 use process::Finished;
@@ -106,7 +106,9 @@ pub fn run(
         (Plan::Folder(folder), false) => {
             // Same rules, backup and audit log as every other deletion.
             let guard = Guard::new(apps, &app.id);
-            let result = Remover::new(&mut session, &guard).remove_app_folder(folder);
+            let result = Remover::new(&mut session, &guard)
+                .with_backups(settings.keep_backups != KeepBackups::Never)
+                .remove_app_folder(folder);
             match result {
                 Ok(()) => Some(Finished::Exited(None)),
                 Err(e) => {
@@ -220,7 +222,11 @@ pub fn recheck(session: &mut Session) -> Result<(), String> {
 
 /// Remove the uninstall entries an app left behind. Only allowed when the app is clearly
 /// gone: its uninstaller is missing, or its folder no longer exists.
-pub fn remove_entries(session: &mut Session, apps: &[InstalledApp]) -> Result<(), String> {
+pub fn remove_entries(
+    session: &mut Session,
+    apps: &[InstalledApp],
+    backups: bool,
+) -> Result<(), String> {
     let allowed = matches!(
         session.uninstaller.status,
         UninstallStatus::EntryLeftBehind | UninstallStatus::UninstallerMissing
@@ -233,7 +239,7 @@ pub fn remove_entries(session: &mut Session, apps: &[InstalledApp]) -> Result<()
         return Err("The entry is already gone".into());
     }
     let guard = Guard::new(apps, &session.app_id);
-    let mut remover = Remover::new(session, &guard);
+    let mut remover = Remover::new(session, &guard).with_backups(backups);
     let mut errors = Vec::new();
     for key in keys {
         if let Err(e) = remover.remove(&Target::RegistryKey(key), false) {
@@ -412,7 +418,7 @@ mod tests {
         assert_eq!(s.uninstaller.status, UninstallStatus::EntryLeftBehind);
         assert!(left.key_exists());
 
-        remove_entries(&mut s, &[app.clone(), dry.app()]).unwrap();
+        remove_entries(&mut s, &[app.clone(), dry.app()], true).unwrap();
         assert!(!left.key_exists(), "entry removed");
         assert_eq!(s.items.len(), 1);
         assert!(s.items[0].removed);
@@ -549,6 +555,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    /// The Ardia report: with backups set to "never", nothing may be packed, and deleting a
+    /// backup must keep the History entry.
+    #[test]
+    #[ignore = "uses Wipe's data folder; run with --ignored --test-threads=1"]
+    fn never_backs_up_and_deleting_a_backup_keeps_history() {
+        let data = std::env::temp_dir().join(format!("wipe-ndata-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        // SAFETY: this ignored test runs alone (`--ignored --test-threads=1`).
+        unsafe { std::env::set_var("WIPE_DATA_DIR", &data) };
+        let control = UninstallControl::default();
+        let emit = |_: Phase, _: &Session| {};
+        let make = |tag: &str| {
+            let folder = std::env::temp_dir().join(format!("WipeNever{tag}{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("app.exe"), "fake exe").unwrap();
+            folder
+        };
+
+        // "Never": removed, no backup written, entry still in History.
+        let folder = make("A");
+        let app = portable(&folder);
+        let never = Settings {
+            keep_backups: KeepBackups::Never,
+            ..settings(false)
+        };
+        let s = run(
+            &app,
+            std::slice::from_ref(&app),
+            None,
+            &never,
+            &control,
+            &emit,
+        )
+        .unwrap();
+        assert_eq!(s.uninstaller.status, UninstallStatus::Removed);
+        assert!(!folder.exists());
+        assert!(s.items[0].removed && s.items[0].backup.is_none());
+        let files: Vec<_> = std::fs::read_dir(s.dir()).unwrap().flatten().collect();
+        assert_eq!(files.len(), 1, "only manifest.json");
+
+        // With a backup, "Delete backup" frees it and keeps the entry.
+        let folder = make("B");
+        let app = portable(&folder);
+        let s = run(
+            &app,
+            std::slice::from_ref(&app),
+            None,
+            &settings(false),
+            &control,
+            &emit,
+        )
+        .unwrap();
+        assert!(s.items[0].backup.is_some());
+        let freed = Session::discard_backup(&s.id).unwrap();
+        assert!(freed > 0);
+        let kept = Session::load(&s.id).unwrap();
+        assert!(kept.items[0].removed && kept.items[0].backup.is_none());
+        assert_eq!(Session::list().len(), 2);
+
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn restoring_a_moved_folder_keeps_files_that_came_back() {
         let root = std::env::temp_dir().join(format!("wipe-moved-{}", std::process::id()));
@@ -616,7 +684,7 @@ mod tests {
             items: vec![],
             undone_at: None,
         };
-        let err = remove_entries(&mut s, &[app]).unwrap_err();
+        let err = remove_entries(&mut s, &[app], true).unwrap_err();
         assert!(err.contains("still looks installed"), "{err}");
     }
 }

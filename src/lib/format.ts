@@ -26,6 +26,11 @@ export function pluralize(count: number, one: string, many = `${one}s`): string 
   return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
+/** "Aurora Notes'" and "Ardia's": the possessive of a name. */
+export function possessive(name: string): string {
+  return /s$/i.test(name.trim()) ? `${name}'` : `${name}'s`;
+}
+
 /** Stable hue from an app name, for the letter tile shown until (or instead of) an icon. */
 export function hue(name: string): number {
   let h = 0;

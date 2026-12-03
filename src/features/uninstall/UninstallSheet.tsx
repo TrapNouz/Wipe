@@ -132,26 +132,17 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
   const backupNote = {
     ask: null,
     always: "Everything removed is backed up. You can undo it in History.",
-    never: "The backup is deleted when you finish, as set in Settings.",
+    never: "Nothing was backed up, as set in Settings. History still lists what was removed.",
   }[keep];
 
-  /** Close the sheet. With History turned off, the entry and its backup go too. */
-  const finish = () => {
-    if (session && keep === "never") {
-      ipc
-        .historyDelete(session.id)
-        .catch((e: unknown) =>
-          toast({ tone: "error", title: "Couldn't delete the backup", detail: `${String(e)} It is still in History.` }),
-        );
-    }
-    onClose(changed);
-  };
-  /** "Delete backup" in the ask choice: delete it now, then close. */
+  /** Close the sheet. With backups off nothing was backed up, so there is nothing to delete. */
+  const finish = () => onClose(changed);
+  /** "Delete backup" in the ask choice: delete the backup now (History keeps the entry), then close. */
   const discardBackup = () => {
     if (!session) return;
     setWorking(true);
     ipc
-      .historyDelete(session.id)
+      .historyDiscardBackup(session.id)
       .then((freed) => toast({ tone: "success", title: "Backup deleted", detail: `Freed ${formatBytes(freed)}.` }))
       .catch((e: unknown) =>
         toast({ tone: "error", title: "Couldn't delete the backup", detail: `${String(e)} It is still in History.` }),
@@ -181,6 +172,7 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
               notElevated={info.data?.isElevated === false}
               restorePoint={settings?.createRestorePoint ?? true}
               dryRun={settings?.dryRun ?? false}
+              backups={keep !== "never"}
               onCancel={() => onClose(false)}
               onConfirm={start}
             />
@@ -207,6 +199,7 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
                 sessionId={session.id}
                 findings={findings}
                 dryRun={session.dryRun}
+                backups={keep !== "never"}
                 error={cleanError}
                 onKeep={() => {
                   setScanNote("You kept the leftovers.");
@@ -221,7 +214,13 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
             <Working
               app={app}
               title={session.dryRun ? "Simulating removal" : "Removing leftovers"}
-              detail={session.dryRun ? "Measuring what would be removed…" : "Backing up, then removing…"}
+              detail={
+                session.dryRun
+                  ? "Measuring what would be removed…"
+                  : keep === "never"
+                    ? "Removing…"
+                    : "Backing up, then removing…"
+              }
             />
           )}
           {stage === "summary" && report && (
@@ -229,14 +228,10 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
               report={report}
               backupNote={backupNote}
               footer={backupChoice}
-              onHistory={
-                keep === "never"
-                  ? undefined
-                  : () => {
-                      onClose(changed);
-                      navigate("history");
-                    }
-              }
+              onHistory={() => {
+                onClose(changed);
+                navigate("history");
+              }}
               onDone={finish}
             />
           )}
@@ -280,6 +275,7 @@ function Confirm({
   notElevated,
   restorePoint,
   dryRun,
+  backups,
   onCancel,
   onConfirm,
 }: {
@@ -288,6 +284,8 @@ function Confirm({
   notElevated: boolean;
   restorePoint: boolean;
   dryRun: boolean;
+  /** False when Settings turns backups off. */
+  backups: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -316,13 +314,18 @@ function Confirm({
       </Header>
       <div className="mt-5 flex flex-col gap-2">
         <Note>
-          <ShieldIcon size={16} className={(restorePoint || portable) && !dryRun ? "text-success" : "text-label-3"} />
+          <ShieldIcon
+            size={16}
+            className={(portable ? backups : restorePoint) && !dryRun ? "text-success" : "text-label-3"}
+          />
           {dryRun
             ? portable
               ? "Nothing is moved in a dry run"
               : "No restore point in a dry run"
             : portable
-              ? "The folder is kept as a backup, so you can undo from History"
+              ? backups
+                ? "The folder is kept as a backup, so you can undo from History"
+                : "Backups are off in Settings, so the folder is deleted for good"
               : restorePoint
                 ? "A restore point is created first"
                 : "Restore points are turned off in Settings"}
@@ -379,7 +382,7 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
         app.source === "store"
           ? "Removing the package"
           : app.source === "portable"
-            ? "Moving the folder to its backup"
+            ? "Removing the folder"
             : launcher
             ? `Waiting for ${launcher} to remove it`
             : "Running the uninstaller",

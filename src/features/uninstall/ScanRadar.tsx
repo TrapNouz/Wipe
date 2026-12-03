@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { InstalledApp, ScanProgress } from "../../lib/ipc";
 import { spring, UNINSTALL_ACTION } from "../../lib/motion";
@@ -22,7 +23,21 @@ const describe = (area: string) => `${AREAS[area] ?? `Searching ${area}`}…`;
  * The leftover scan: a radar sweeping around the app's icon, the place being searched,
  * and live counters. With reduced motion the sweep and pulses stand still.
  */
-export function ScanRadar({ app, title, progress }: { app: InstalledApp; title: string; progress: ScanProgress | null }) {
+export function ScanRadar({
+  app,
+  icon,
+  title,
+  subtitle,
+  progress,
+}: {
+  app?: InstalledApp;
+  /** Shown instead of the app's icon (History has no InstalledApp). */
+  icon?: ReactNode;
+  title: string;
+  /** Replaces the area line, e.g. which app of several is being scanned. */
+  subtitle?: string;
+  progress: ScanProgress | null;
+}) {
   return (
     <div className="flex flex-col items-center text-center">
       <motion.div
@@ -53,11 +68,12 @@ export function ScanRadar({ app, title, progress }: { app: InstalledApp; title: 
         />
         <span aria-hidden className="absolute inset-[22%] rounded-full border border-accent/15" />
         <span className="relative">
-          <AppIcon app={app} size={44} />
+          {icon ?? (app && <AppIcon app={app} size={44} />)}
         </span>
       </motion.div>
 
       <h2 className="mt-5 text-[17px] font-bold tracking-[-0.02em]">{title}</h2>
+      {subtitle && <p className="mt-0.5 text-[12px] text-label-3">{subtitle}</p>}
       <div className="relative mt-1 h-5 w-full overflow-hidden text-[13px] text-label-2">
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.p

@@ -8,8 +8,10 @@ use tauri::ipc::Channel;
 use crate::apps::detect;
 use crate::apps::state::AppsState;
 use crate::clean::regkey::KeyPath;
-use crate::clean::session::Session;
+use crate::clean::session::{RestorePoint, Session, UninstallStatus};
+use crate::time;
 use crate::scan::{self, CleanReport, Finding, FindingKind, ScanProgress, ScanState};
+use crate::settings::{KeepBackups, SettingsState};
 use crate::uninstall::UninstallControl;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -31,8 +33,18 @@ pub async fn scan_leftovers(
         if !scan::can_scan(&session) {
             return Err("Wipe looks for leftovers only after an app is uninstalled".into());
         }
+        if scan::reinstalled(&session) {
+            return Err(format!(
+                "{} is installed again. Uninstall it first, then look for leftovers.",
+                session.app_name
+            ));
+        }
         let installed = detect::detect_all();
         apps.set_apps(&installed);
+        // Looked for by name: still refuse if an app of that name is installed now.
+        if session.uninstaller.status == UninstallStatus::NotInstalled {
+            scan::by_name(&session.app_name, session.publisher.as_deref(), &installed)?;
+        }
         // A closed window just drops the updates; the scan itself carries on.
         let findings = scan::scan_reporting(&session, &installed, deep, move |p| {
             let _ = on_progress.send(p);
@@ -42,6 +54,33 @@ pub async fn scan_leftovers(
     })
     .await
     .map_err(|e| format!("The leftover scan stopped unexpectedly: {e}"))?
+}
+
+/// Start a History entry for an app that is not installed (removed outside Wipe), so
+/// its leftovers can be looked for by name with `scan_leftovers`.
+#[tauri::command]
+pub async fn scan_by_name(
+    name: String,
+    publisher: Option<String>,
+    apps: State<'_, AppsState>,
+) -> Result<Session, String> {
+    let apps = apps.inner().clone();
+    spawn_blocking(move || {
+        let installed = detect::detect_all();
+        apps.set_apps(&installed);
+        let app = scan::by_name(&name, publisher.as_deref(), &installed)?;
+        let mut session = Session::create(&app, None, false)?;
+        session.restore_point = RestorePoint::Skipped {
+            reason: "Nothing to uninstall".into(),
+        };
+        session.uninstaller.status = UninstallStatus::NotInstalled;
+        session.uninstaller.message = Some("Looked for by name".into());
+        session.finished_at = Some(time::now());
+        session.save()?;
+        Ok(session)
+    })
+    .await
+    .map_err(|e| format!("Wipe stopped unexpectedly: {e}"))?
 }
 
 /// Remove the chosen leftovers (by id, from the last scan). Risky ones must also be
@@ -54,17 +93,19 @@ pub async fn clean_leftovers(
     apps: State<'_, AppsState>,
     scans: State<'_, ScanState>,
     control: State<'_, UninstallControl>,
+    settings: State<'_, SettingsState>,
 ) -> Result<CleanReport, String> {
     let findings = scans
         .get(&session_id)
         .ok_or("Scan again: Wipe no longer has this list of leftovers")?;
     let installed = apps.all();
+    let backups = settings.get().keep_backups != KeepBackups::Never;
     let scans = scans.inner().clone();
     let busy = control.start()?;
     spawn_blocking(move || {
         let _busy = busy;
         let session = Session::load(&session_id)?;
-        let report = scan::clean(session, &findings, &ids, &confirmed, &installed)?;
+        let report = scan::clean(session, &findings, &ids, &confirmed, &installed, backups)?;
         scans.forget(&session_id);
         Ok(report)
     })

@@ -15,13 +15,13 @@ const backdropLabel = { mica: "Mica", blur: "Blur", none: "None" } as const;
 const keepOptions: { value: KeepBackups; label: string }[] = [
   { value: "ask", label: "Ask" },
   { value: "always", label: "Keep" },
-  { value: "never", label: "Delete" },
+  { value: "never", label: "Never" },
 ];
 
 const keepDetail: Record<KeepBackups, string> = {
   ask: "Wipe asks whether to keep the backup in History, and says how much space it uses.",
   always: "Backups stay in History so you can undo. They use disk space until you delete them.",
-  never: "The backup and the History entry are deleted when you finish. You can't undo.",
+  never: "Nothing is backed up, so removing is faster but can't be undone. History still lists what was removed.",
 };
 
 export function SettingsPage() {

@@ -57,6 +57,14 @@ pub async fn history_size(id: String) -> Result<u64, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Delete one entry's backups but keep the entry. Returns the bytes freed.
+#[tauri::command]
+pub async fn history_discard_backup(id: String) -> Result<u64, String> {
+    spawn_blocking(move || Session::discard_backup(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Delete one entry and its backups. Returns the bytes freed.
 #[tauri::command]
 pub async fn history_delete(id: String) -> Result<u64, String> {

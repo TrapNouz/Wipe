@@ -107,6 +107,36 @@ export async function mockStopWaiting(): Promise<void> {
   stop = true;
 }
 
+export async function mockScanByName(name: string, publisher: string | null): Promise<Session> {
+  await sleep(300);
+  const n = name.trim();
+  if (n.length < 3) throw new Error(`"${n}" is too short or too common to search for. Type the app's full name.`);
+  const match = names.find(([other]) => other.toLowerCase() === n.toLowerCase());
+  if (match) throw new Error(`${match[0]} is installed. Uninstall it from Apps; Wipe then looks for its leftovers.`);
+  const now = Math.floor(Date.now() / 1000);
+  const s: Session = {
+    id: `${n.replace(/\W+/g, "-")}-${Date.now()}`,
+    appId: `name:${n.toLowerCase()}`,
+    appName: n,
+    publisher,
+    version: null,
+    source: "desktop",
+    icon: null,
+    installLocation: null,
+    locationInferred: false,
+    registryKeys: [],
+    startedAt: now,
+    finishedAt: now,
+    dryRun: false,
+    restorePoint: { status: "skipped", reason: "Nothing to uninstall" },
+    uninstaller: { status: "notInstalled", command: null, exitCode: null, message: "Looked for by name" },
+    items: [],
+    undoneAt: null,
+  };
+  sessions.unshift(s);
+  return structuredClone(s);
+}
+
 export async function mockUninstall(id: string, onProgress: (p: UninstallProgress) => void): Promise<Session> {
   const index = Number(id.split(":")[1] ?? 0);
   const entry = names[index] ?? names[0]!;
@@ -147,7 +177,7 @@ export async function mockUninstall(id: string, onProgress: (p: UninstallProgres
         kind: "folder",
         target: s.installLocation ?? "",
         label: null,
-        backup: "files\\1.folder",
+        backup: settings.keepBackups === "never" ? null : "files\\1.folder",
         sizeBytes: 1_240_000_000,
         removed: true,
         restored: false,
@@ -214,8 +244,10 @@ export async function mockRemoveEntry(_appId: string, sessionId: string | null):
 }
 
 /** Backups are compressed: about a third of what was removed. */
-const backupBytes = (s: Session) =>
-  Math.round(s.items.filter((i) => i.backup).reduce((sum, i) => sum + i.sizeBytes, 0) * 0.32) + 2048;
+const backupBytes = (s: Session) => {
+  const backed = s.items.filter((i) => i.backup);
+  return backed.length ? Math.round(backed.reduce((sum, i) => sum + i.sizeBytes, 0) * 0.32) + 2048 : 0;
+};
 
 export async function mockHistory(): Promise<HistoryEntry[]> {
   await sleep(300);
@@ -226,6 +258,15 @@ export async function mockHistorySize(id: string): Promise<number> {
   const s = sessions.find((x) => x.id === id);
   if (!s) throw new Error("This History entry no longer exists");
   return backupBytes(s);
+}
+
+export async function mockHistoryDiscardBackup(id: string): Promise<number> {
+  await sleep(250);
+  const s = sessions.find((x) => x.id === id);
+  if (!s) throw new Error("This History entry no longer exists");
+  const bytes = backupBytes(s);
+  for (const item of s.items) item.backup = null;
+  return bytes;
 }
 
 export async function mockHistoryDelete(id: string): Promise<number> {
@@ -471,7 +512,7 @@ export async function mockClean(sessionId: string, ids: string[], confirmed: str
         kind: f.kind === "shortcut" ? "file" : f.kind,
         target: f.kind === "registryValue" ? `${f.target}\\${f.label}` : f.target,
         label: f.label,
-        backup: s.dryRun ? null : `files\\${s.items.length + 1}.zip`,
+        backup: s.dryRun || settings.keepBackups === "never" ? null : `files\\${s.items.length + 1}.zip`,
         sizeBytes: f.sizeBytes,
         removed: !s.dryRun,
         restored: false,

@@ -42,6 +42,9 @@ pub enum UninstallStatus {
     NoUninstaller,
     /// Wipe could not start the uninstaller.
     Failed,
+    /// Looked for by name: the app was not installed (removed outside Wipe), so only
+    /// its leftovers were looked for.
+    NotInstalled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +203,54 @@ impl Session {
     /// Size of the backup folder on disk.
     pub fn backup_bytes(&self) -> u64 {
         crate::apps::size::dir_size(&self.dir())
+    }
+
+    /// Delete the backups but keep the History entry, so it still shows what was
+    /// removed and when (without Undo). Returns the bytes freed.
+    pub fn discard_backup(id: &str) -> Result<u64, String> {
+        let mut session = Self::load(id)?;
+        let dir = session.dir();
+        let before = session.backup_bytes();
+        let mut errors = Vec::new();
+        for entry in std::fs::read_dir(&dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+        {
+            if entry.file_name() == "manifest.json" {
+                continue;
+            }
+            let path = entry.path();
+            let r = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            if let Err(e) = r {
+                errors.push(format!("{}: {e}", path.display()));
+            }
+        }
+        for item in &mut session.items {
+            if item.backup.as_ref().is_some_and(|b| !dir.join(b).exists()) {
+                item.backup = None;
+            }
+        }
+        session.save()?;
+        let result = if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Could not delete all of the backup of {}: {}",
+                session.app_name,
+                errors.join("; ")
+            ))
+        };
+        super::log::audit(
+            id,
+            "backup-delete",
+            &dir.to_string_lossy(),
+            result.as_ref().map(|_| ()).map_err(String::as_str),
+        )?;
+        result.map(|()| before.saturating_sub(session.backup_bytes()))
     }
 
     /// Delete a History entry and its backups for good. Only real sessions (a folder in

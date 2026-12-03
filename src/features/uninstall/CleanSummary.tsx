@@ -11,12 +11,15 @@ import { kinds, placeAndName } from "./kinds";
 /** After cleaning: space freed, what was removed, and what was not (with reasons). */
 export function CleanSummary({
   report,
+  title: titleOverride,
   backupNote,
   footer,
   onHistory,
   onDone,
 }: {
   report: CleanReport;
+  /** Replaces "{app} is cleaned up" (several apps cleaned at once). */
+  title?: string;
   /** What happens to the backup; shown under the counts. */
   backupNote: string | null;
   /** Replaces the Open History / Done buttons (the "Keep the backup?" choice). */
@@ -36,7 +39,7 @@ export function CleanSummary({
   const title = dry
     ? "Dry run finished"
     : ok
-      ? `${session.appName} is cleaned up`
+      ? (titleOverride ?? `${session.appName} is cleaned up`)
       : "Nothing could be removed";
   const counts = [
     removed ? `${pluralize(removed, "item")} ${dry ? "would be removed" : "removed"}` : null,

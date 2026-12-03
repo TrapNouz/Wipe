@@ -57,6 +57,10 @@ pub struct Remover<'a> {
     session: &'a mut Session,
     guard: &'a Guard,
     dry_run: bool,
+    /// False when the user set backups to "never": nothing is backed up, so a big folder
+    /// is not packed for minutes only to be thrown away. History still lists what was
+    /// removed; it just cannot be undone.
+    backups: bool,
 }
 
 impl<'a> Remover<'a> {
@@ -66,7 +70,15 @@ impl<'a> Remover<'a> {
             session,
             guard,
             dry_run,
+            backups: true,
         }
+    }
+
+    /// Remove without backups (Settings > History and backups set to "Delete").
+    #[must_use]
+    pub fn with_backups(mut self, backups: bool) -> Self {
+        self.backups = backups;
+        self
     }
 
     /// Remove one key, file or folder. Nothing is deleted unless the rules pass, the
@@ -109,13 +121,11 @@ impl<'a> Remover<'a> {
 
         let n = self.session.items.len() + 1;
         let dir = self.session.dir();
+        let backing = !self.dry_run && self.backups;
         // Where a moved folder goes; `None` when the folder is packed instead.
         let moved_to = match target {
             Target::Path(path)
-                if move_folder
-                    && !self.dry_run
-                    && path.is_dir()
-                    && backup::same_drive(path, &dir) =>
+                if move_folder && backing && path.is_dir() && backup::same_drive(path, &dir) =>
             {
                 Some(format!("files\\{n}.folder"))
             }
@@ -141,7 +151,7 @@ impl<'a> Remover<'a> {
                     unlocked?;
                 }
                 let rel = format!("registry\\{n}.reg.zst");
-                if !self.dry_run {
+                if backing {
                     backup::export_key_packed(&key.display(), &dir.join(&rel))?;
                 }
                 (ItemKind::RegistryKey, rel, 0, None)
@@ -151,7 +161,7 @@ impl<'a> Remover<'a> {
                     return Err(format!("{shown} no longer exists"));
                 }
                 let rel = format!("registry\\{n}.value.json");
-                if !self.dry_run {
+                if backing {
                     regvalue::save(key, name, &dir.join(&rel))?;
                 }
                 (ItemKind::RegistryValue, rel, 0, Some(name.clone()))
@@ -170,7 +180,7 @@ impl<'a> Remover<'a> {
                     (kind, rel.clone(), size, None)
                 } else {
                     let rel = format!("files\\{n}.tar.zst");
-                    let size = if self.dry_run {
+                    let size = if !backing {
                         crate::apps::size::dir_size(path).max(meta.len())
                     } else {
                         backup::pack_path(path, &dir.join(&rel))?
@@ -181,7 +191,7 @@ impl<'a> Remover<'a> {
             Target::Service(name) => {
                 let svc = service::get(name).ok_or_else(|| format!("{shown} no longer exists"))?;
                 let rel = format!("services\\{n}.reg.zst");
-                if !self.dry_run {
+                if backing {
                     backup::export_key_packed(&service::key(name), &dir.join(&rel))?;
                 }
                 (ItemKind::Service, rel, 0, Some(svc.label()))
@@ -189,7 +199,7 @@ impl<'a> Remover<'a> {
             Target::Task(path) => {
                 let task = tasks::get(path).ok_or_else(|| format!("{shown} no longer exists"))?;
                 let rel = format!("tasks\\{n}.xml");
-                if !self.dry_run {
+                if backing {
                     let file = dir.join(&rel);
                     if let Some(parent) = file.parent() {
                         std::fs::create_dir_all(parent)
@@ -204,7 +214,7 @@ impl<'a> Remover<'a> {
                 let rule =
                     firewall::get(rule_id).ok_or_else(|| format!("{shown} no longer exists"))?;
                 let rel = format!("firewall\\{n}.value.json");
-                if !self.dry_run {
+                if backing {
                     regvalue::save(firewall::RULES_KEY, rule_id, &dir.join(&rel))?;
                 }
                 (ItemKind::FirewallRule, rel, 0, Some(rule.name()))
@@ -231,8 +241,7 @@ impl<'a> Remover<'a> {
             target: shown,
             label,
             // A folder that could not be moved is untouched and has no backup.
-            backup: (!self.dry_run && !(moved_to.is_some() && result.is_err()))
-                .then_some(backup_rel),
+            backup: (backing && !(moved_to.is_some() && result.is_err())).then_some(backup_rel),
             size_bytes: size,
             removed: !self.dry_run && result.is_ok(),
             restored: false,
