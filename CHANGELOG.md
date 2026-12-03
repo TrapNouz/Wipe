@@ -53,15 +53,22 @@ All notable changes to Wipe are listed here. The format follows
   is installed; anything named after another installed app, Microsoft or Windows folders,
   and Wipe's own data are never removed; files in use are skipped before anything is
   deleted.
-- Auto-update from GitHub Releases. Wipe checks a few seconds after it starts (can be
-  turned off in Settings), shows an "Update available" button in the title bar, and an
-  update sheet with the release notes, download progress and "Install and restart".
-  Settings also has "Check now".
+- Auto-update from GitHub Releases. Wipe checks quietly a few seconds after it starts, at
+  most once a day (can be turned off in Settings), shows an "Update available" button in
+  the title bar, and an update sheet with the release notes, a download progress ring
+  and "Install and restart". Settings also has "Check now". A failed check (offline,
+  rate-limited, bad signature) shows a short toast and nothing else.
 - Only updates signed with Wipe's own key are installed; unsigned, tampered or older
   versions are refused. A build without a signing key never installs updates.
 - Release pipeline: pushing a `v*` tag checks the version, runs every check, builds the
   signed installer and creates a draft GitHub release with notes from this changelog.
-- `npm run version:set` sets the version in every file at once.
+- `npm run release X.Y.Z` sets the version in every file (including Cargo.lock), dates
+  the changelog section, commits and tags. It never pushes.
+- Animation polish: the Uninstall button morphs into a progress ring, then into the scan
+  radar and the final checkmark; the scan shows live counters of places checked and
+  possible leftovers; sheets grow out of the button that opened them over a blurred
+  backdrop; space freed and app totals count up; toasts slide in at the bottom right.
+  Reduced motion is respected.
 
 ### Changed
 

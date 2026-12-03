@@ -7,9 +7,10 @@ uninstaller, then scans the registry and the disk for leftovers. You review ever
 found, grouped and labelled by confidence, and Wipe removes only what you check. Every
 uninstall is backed up and can be undone from the History screen.
 
-> **Status:** early development. Stages 1 to 5 of 6 (scaffold, CI, app detection, the
-> apps list, uninstalling, History, the leftover scanner, auto-update and the release
-> pipeline) are done. No release has been published yet. See [CHANGELOG.md](CHANGELOG.md).
+> **Status:** early development. All six build stages (scaffold, CI, app detection, the
+> apps list, uninstalling, History, the leftover scanner, auto-update, the release
+> pipeline and animation polish) are done. No release has been published yet. See
+> [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -31,8 +32,11 @@ uninstall is backed up and can be undone from the History screen.
   - A System Restore point and a backup (`.reg` files plus a zip) are made before
     anything is removed. Every deletion is logged.
   - Dry-run mode shows what would be removed without removing it.
-- **Feels native:** a design in the spirit of macOS, with Mica, spring animations, and
-  light and dark mode that follow Windows.
+- **Feels native:** a design in the spirit of macOS, with Mica, and light and dark mode
+  that follow Windows. Everything moves with spring physics: the Uninstall button turns
+  into a progress ring and then a checkmark, the scan shows a radar with live counters,
+  sheets grow out of the button that opened them, and numbers count up. Turning off
+  Windows' "Animation effects" stills the motion.
 - **Updates itself** from GitHub Releases, with signed updates only.
 
 ## Where Wipe keeps its data
@@ -107,7 +111,7 @@ src-tauri/          Rust backend
   src/              Commands and system logic
   manifests/        Windows app manifests (admin for release, normal for debug)
   capabilities/     Tauri permissions for the window
-scripts/            Release helpers: version sync, release notes from the changelog
+scripts/            Release helpers: npm run release, version sync, release notes
 .github/workflows/  CI and release pipelines
 ```
 
@@ -155,34 +159,41 @@ installs any update.
 
 ### Each release
 
-1. Set the version everywhere at once (package.json, package-lock.json, Cargo.toml;
-   `tauri.conf.json` reads package.json):
+1. Write the release notes under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). They
+   become the notes on GitHub and in Wipe's update sheet.
+
+2. Run the checks (`npm run lint`, `npm run build`, then `cargo clippy` and `cargo test` in
+   `src-tauri`) and commit everything.
+
+3. Prepare the release:
 
    ```powershell
-   npm run version:set -- 0.2.0
+   npm run release 0.2.0
    ```
 
-2. In [CHANGELOG.md](CHANGELOG.md), rename `## [Unreleased]` to `## [0.2.0] - <date>` and
-   add a new empty `## [Unreleased]` above it. That section becomes the release notes
-   shown on GitHub and in Wipe's update sheet.
+   This sets the version in package.json, package-lock.json, Cargo.toml and Cargo.lock
+   (`tauri.conf.json` reads package.json), renames `[Unreleased]` to `[0.2.0] - <today>`
+   with a new empty `[Unreleased]` above it, commits, and creates the tag `v0.2.0`. It
+   refuses to run with uncommitted changes, an empty `[Unreleased]` section, a version
+   that isn't newer, or a tag that already exists. It never pushes.
 
-3. Run the checks (`npm run lint`, `npm run build`, then `cargo clippy` and `cargo test` in
-   `src-tauri`), commit, then tag and push:
-
-   ```powershell
-   git tag v0.2.0
-   ```
+4. Push the commit and the tag. This starts the release workflow:
 
    ```powershell
    git push origin main v0.2.0
    ```
 
-4. When the workflow finishes, open the draft under **Releases**, check the installer
-   and notes, and click **Publish**. Installed copies of Wipe see the update from then on
-   (automatically a few seconds after start, if that setting is on, or from
-   **Settings > Updates > Check now**).
+5. When the workflow finishes, open the draft under **Releases**, check the installer
+   and notes, and click **Publish**.
+
+6. Check the update on an older install: on a PC with the previous version of Wipe,
+   open **Settings > Updates > Check now** (the automatic check runs at most once a
+   day). The update sheet should show the new version and its notes; **Install and
+   restart** should download it, install it and reopen Wipe at the new version.
 
 Version numbers only go up: Wipe refuses to "update" to an older or equal version.
+`npm run version:set -- 0.2.0` and `npm run version:check -- 0.2.0` are also there if you
+need to set or check the version by hand.
 
 ## License
 

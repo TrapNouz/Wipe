@@ -19,6 +19,12 @@ export const pageVariants: Variants = {
   exit: { opacity: 0, x: -18, transition: spring.snappy },
 };
 
+/**
+ * Shared-element id for the uninstall sheet: the Uninstall button morphs into the
+ * progress ring, then the scan radar, then the final checkmark.
+ */
+export const UNINSTALL_ACTION = "uninstall-action";
+
 /** Spring press feedback for anything clickable. */
 export const pressable = {
   whileHover: { y: -1 },

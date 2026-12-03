@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
+use tauri::ipc::Channel;
 
 use crate::apps::detect;
 use crate::apps::state::AppsState;
 use crate::clean::regkey::KeyPath;
 use crate::clean::session::Session;
-use crate::scan::{self, CleanReport, Finding, FindingKind, ScanState};
+use crate::scan::{self, CleanReport, Finding, FindingKind, ScanProgress, ScanState};
 use crate::uninstall::UninstallControl;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -18,6 +19,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[tauri::command]
 pub async fn scan_leftovers(
     session_id: String,
+    on_progress: Channel<ScanProgress>,
     apps: State<'_, AppsState>,
     scans: State<'_, ScanState>,
 ) -> Result<Vec<Finding>, String> {
@@ -30,7 +32,10 @@ pub async fn scan_leftovers(
         }
         let installed = detect::detect_all();
         apps.set_apps(&installed);
-        let findings = scan::scan(&session, &installed);
+        // A closed window just drops the updates; the scan itself carries on.
+        let findings = scan::scan_reporting(&session, &installed, move |p| {
+            let _ = on_progress.send(p);
+        });
         scans.put(&session_id, findings.clone());
         Ok(findings)
     })

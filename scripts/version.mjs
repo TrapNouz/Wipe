@@ -1,8 +1,8 @@
 // Keep Wipe's version the same everywhere.
 //
-//   node scripts/version.mjs set 0.2.0     write it to package.json, package-lock.json
-//                                          and src-tauri/Cargo.toml (tauri.conf.json
-//                                          reads package.json)
+//   node scripts/version.mjs set 0.2.0     write it to package.json, package-lock.json,
+//                                          src-tauri/Cargo.toml and Cargo.lock
+//                                          (tauri.conf.json reads package.json)
 //   node scripts/version.mjs check v0.2.0  fail unless every file has this version
 //                                          (the release workflow runs this on the tag)
 import { readFileSync, writeFileSync } from "node:fs";
@@ -22,6 +22,8 @@ if (!["set", "check"].includes(command) || !version || !SEMVER.test(version)) {
 
 /** The `version = "..."` line of Cargo.toml's [package] table. */
 const CARGO_VERSION = /(\[package\][^[]*?\nversion\s*=\s*")([^"]+)(")/;
+/** Wipe's own entry in Cargo.lock (CI builds with --locked, so it must match). */
+const LOCK_VERSION = /(\[\[package\]\]\r?\nname = "wipe"\r?\nversion = ")([^"]+)(")/;
 
 function current() {
   const pkg = JSON.parse(readFileSync(file("package.json"), "utf8"));
@@ -32,6 +34,7 @@ function current() {
     "package.json": pkg.version,
     "package-lock.json": lock.version,
     "src-tauri/Cargo.toml": cargo,
+    "src-tauri/Cargo.lock": readFileSync(file("src-tauri/Cargo.lock"), "utf8").match(LOCK_VERSION)?.[2],
     "src-tauri/tauri.conf.json": conf.version === "../package.json" ? pkg.version : conf.version,
   };
 }
@@ -50,7 +53,10 @@ if (command === "set") {
   const cargo = readFileSync(file("src-tauri/Cargo.toml"), "utf8");
   if (!CARGO_VERSION.test(cargo)) throw new Error("No version in src-tauri/Cargo.toml [package]");
   writeFileSync(file("src-tauri/Cargo.toml"), cargo.replace(CARGO_VERSION, `$1${version}$3`));
-  console.log(`Version set to ${version}. Cargo.lock updates on the next cargo build.`);
+  const lock = readFileSync(file("src-tauri/Cargo.lock"), "utf8");
+  if (!LOCK_VERSION.test(lock)) throw new Error('No "wipe" package in src-tauri/Cargo.lock');
+  writeFileSync(file("src-tauri/Cargo.lock"), lock.replace(LOCK_VERSION, `$1${version}$3`));
+  console.log(`Version set to ${version}.`);
 }
 
 const found = current();

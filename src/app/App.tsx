@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Sidebar } from "../components/Sidebar";
 import { TitleBar } from "../components/TitleBar";
+import { Toaster } from "../components/Toaster";
 import { inTauri, ipc } from "../lib/ipc";
 import { pageVariants } from "../lib/motion";
 import { useSystemTheme } from "../lib/theme";
@@ -21,17 +22,18 @@ export default function App() {
   const info = useQuery({ queryKey: ["system-info"], queryFn: ipc.systemInfo, enabled: inTauri });
   const { settings } = useSettings();
   const updates = useUpdates();
-  const checkForUpdates = useUpdates((s) => s.check);
+  const checkInBackground = useUpdates((s) => s.checkInBackground);
 
-  // Look for a new version a few seconds after startup, once, if Settings allow it and
-  // this build can verify updates. In the browser preview, sample data stands in.
+  // Look for a new version a few seconds after startup (at most once a day), if
+  // Settings allow it and this build can verify updates. In the browser preview,
+  // sample data stands in.
   const canUpdate = inTauri ? info.data?.updatesConfigured === true : import.meta.env.DEV;
   const autoCheck = settings?.checkForUpdates === true && canUpdate;
   useEffect(() => {
     if (!autoCheck) return;
-    const timer = setTimeout(() => void checkForUpdates(), 4000);
+    const timer = setTimeout(() => void checkInBackground(), 4000);
     return () => clearTimeout(timer);
-  }, [autoCheck, checkForUpdates]);
+  }, [autoCheck, checkInBackground]);
   const updateShown = ["available", "downloading", "installing"].includes(updates.status.state);
 
   // The window starts hidden. Show it once we know which backdrop is active,
@@ -104,6 +106,7 @@ export default function App() {
         </div>
       </main>
       <AnimatePresence>{updates.sheetOpen && <UpdateSheet key="update" />}</AnimatePresence>
+      <Toaster />
     </div>
   );
 }

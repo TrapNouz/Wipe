@@ -1,17 +1,27 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ipc, type CleanReport, type Finding, type InstalledApp, type Session, type UninstallPhase } from "../../lib/ipc";
+import {
+  ipc,
+  type CleanReport,
+  type Finding,
+  type InstalledApp,
+  type ScanProgress,
+  type Session,
+  type UninstallPhase,
+} from "../../lib/ipc";
 import { formatBytes, pluralize } from "../../lib/format";
 import { useNavigate } from "../../app/navigation";
-import { spring } from "../../lib/motion";
+import { spring, UNINSTALL_ACTION } from "../../lib/motion";
 import { useSettings } from "../../lib/settings";
 import { Button } from "../../components/ui/Button";
+import { ProgressRing } from "../../components/ui/ProgressRing";
 import { Sheet } from "../../components/ui/Sheet";
 import { AlertIcon, CheckIcon, ShieldIcon } from "../../components/icons";
 import { AppIcon } from "../apps/AppIcon";
 import { canRemoveEntry, canScan, outcome, restorePointLine, toneClass } from "./copy";
 import { CleanSummary } from "./CleanSummary";
 import { LeftoverReview } from "./LeftoverReview";
+import { ScanRadar } from "./ScanRadar";
 
 type Stage = "confirm" | "running" | "scanning" | "review" | "cleaning" | "summary" | "result";
 
@@ -32,6 +42,7 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [findings, setFindings] = useState<Finding[]>([]);
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   /** Set once the leftover scan has run (or failed): what to say about it. */
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [cleanError, setCleanError] = useState<string | null>(null);
@@ -45,8 +56,9 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
       return;
     }
     setStage("scanning");
+    setScanProgress(null);
     ipc
-      .scanLeftovers(s.id)
+      .scanLeftovers(s.id, setScanProgress)
       .then((found) => {
         setFindings(found);
         if (found.length > 0) {
@@ -139,7 +151,7 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
             />
           )}
           {stage === "scanning" && session && (
-            <Working app={app} title={outcome(session).title} detail="Looking for leftovers…" />
+            <ScanRadar app={app} title={outcome(session).title} progress={scanProgress} />
           )}
           {stage === "review" && session && (
             <>
@@ -249,7 +261,7 @@ function Confirm({
         <Button wide onClick={onCancel} autoFocus>
           Cancel
         </Button>
-        <Button wide variant="destructive" onClick={onConfirm}>
+        <Button wide variant="destructive" onClick={onConfirm} layoutId={UNINSTALL_ACTION}>
           {dryRun ? "Run dry run" : "Uninstall"}
         </Button>
       </div>
@@ -278,6 +290,9 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
     { phase: "verifying", label: "Checking what's left" },
   ];
   const current = phase ? order.indexOf(phase) : -1;
+  const done = steps.filter((s) => order.indexOf(s.phase) < current).length;
+  const active = steps.some((s) => order.indexOf(s.phase) === current);
+  const progress = (done + (active ? 0.4 : 0)) / steps.length;
 
   return (
     <>
@@ -300,6 +315,7 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
           );
         })}
       </ol>
+      <ActionRing progress={progress} />
       <AnimatePresence>
         {showStop && phase === "uninstalling" && (
           <motion.div
@@ -358,15 +374,31 @@ function StepMark({ state }: { state: "done" | "active" | "pending" }) {
   );
 }
 
-/** A step that takes a moment: scanning or cleaning. */
+/** The Uninstall button, morphed into a progress ring (`null`: length unknown). */
+function ActionRing({ progress }: { progress: number | null }) {
+  return (
+    <div className="mt-5 flex justify-center">
+      <motion.div
+        layoutId={UNINSTALL_ACTION}
+        transition={spring.smooth}
+        style={{ borderRadius: 999 }}
+        className="flex size-12 items-center justify-center bg-accent/10"
+      >
+        <ProgressRing progress={progress} size={40} />
+      </motion.div>
+    </div>
+  );
+}
+
+/** A step that takes a moment and reports no progress: cleaning. */
 function Working({ app, title, detail }: { app: InstalledApp; title: string; detail: string }) {
   return (
-    <Header app={app} title={title}>
-      <p className="mt-3 flex items-center justify-center gap-2.5 text-[13px] text-label-2">
-        <StepMark state="active" />
-        {detail}
-      </p>
-    </Header>
+    <>
+      <Header app={app} title={title}>
+        <p className="mt-1.5 text-[13px] text-label-2">{detail}</p>
+      </Header>
+      <ActionRing progress={null} />
+    </>
   );
 }
 
@@ -413,13 +445,20 @@ function Result({
   return (
     <>
       <div className="flex flex-col items-center text-center">
+        {/* The progress ring lands here and becomes the checkmark. */}
         <motion.div
-          initial={{ scale: 0.5, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ ...spring.bouncy, delay: 0.05 }}
-          className={`flex size-16 items-center justify-center rounded-full ${success ? "bg-success text-white" : "bg-fill " + toneClass[o.tone]}`}
+          layoutId={UNINSTALL_ACTION}
+          transition={spring.bouncy}
+          style={{ borderRadius: 999 }}
+          className={`flex size-16 items-center justify-center ${success ? "bg-success text-white" : "bg-fill " + toneClass[o.tone]}`}
         >
-          {success ? <CheckIcon size={32} strokeWidth={2.4} /> : <AlertIcon size={30} />}
+          <motion.span
+            initial={{ scale: 0.3, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ ...spring.bouncy, delay: 0.12 }}
+          >
+            {success ? <CheckIcon size={32} strokeWidth={2.4} /> : <AlertIcon size={30} />}
+          </motion.span>
         </motion.div>
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div

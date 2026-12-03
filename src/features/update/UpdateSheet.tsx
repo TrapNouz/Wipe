@@ -3,8 +3,10 @@ import { formatBytes, formatDate } from "../../lib/format";
 import { spring } from "../../lib/motion";
 import { useUpdates, type AvailableUpdate } from "../../lib/updater";
 import { Button } from "../../components/ui/Button";
+import { CountUp } from "../../components/ui/CountUp";
+import { ProgressRing } from "../../components/ui/ProgressRing";
 import { Sheet } from "../../components/ui/Sheet";
-import { WipeMark } from "../../components/icons";
+import { CheckIcon, WipeMark } from "../../components/icons";
 
 /** Release notes and Install for a new version of Wipe. */
 export function UpdateSheet() {
@@ -42,23 +44,44 @@ export function UpdateSheet() {
       )}
 
       {busy && (
-        <div className="mt-5">
-          <div className="h-1.5 overflow-hidden rounded-full bg-fill-2">
-            <motion.div
-              className="h-full rounded-full bg-accent"
-              initial={{ width: "4%" }}
-              animate={{ width: status.state === "installing" ? "100%" : `${Math.max(4, (progress ?? 0.1) * 100)}%` }}
-              transition={spring.smooth}
+        <motion.div
+          className="mt-5 flex flex-col items-center"
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={spring.bouncy}
+        >
+          <div className="relative flex items-center justify-center">
+            <ProgressRing
+              progress={status.state === "installing" ? 1 : progress}
+              size={64}
+              stroke={4.5}
             />
+            {progress !== null && status.state === "downloading" && (
+              <CountUp
+                value={Math.round(progress * 100)}
+                format={(n) => `${Math.round(n)}%`}
+                className="absolute text-[13px] font-semibold"
+              />
+            )}
+            {status.state === "installing" && (
+              <motion.span
+                className="absolute text-accent"
+                initial={{ scale: 0.3, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={spring.bouncy}
+              >
+                <CheckIcon size={24} strokeWidth={2.6} />
+              </motion.span>
+            )}
           </div>
-          <p className="mt-2 text-center text-[12px] text-label-2">
+          <p className="mt-2.5 text-center text-[12px] text-label-2">
             {status.state === "installing"
               ? "Installing. Wipe restarts by itself."
               : status.total
                 ? `Downloading ${formatBytes(status.received)} of ${formatBytes(status.total)}`
                 : "Downloading…"}
           </p>
-        </div>
+        </motion.div>
       )}
 
       {status.state === "error" && (

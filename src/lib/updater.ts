@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { inTauri } from "./ipc";
+import { toast } from "./toast";
 
 /**
  * Wipe's own updates. The updater plugin downloads a release from GitHub and refuses to
@@ -28,7 +29,10 @@ interface UpdateStore {
   status: UpdateStatus;
   /** The sheet with release notes and Install. */
   sheetOpen: boolean;
-  check: () => Promise<void>;
+  /** Check now. `quiet` (the background check) reports a failure with a toast only. */
+  check: (options?: { quiet?: boolean }) => Promise<void>;
+  /** The startup check: at most once every 24 hours, never blocking anything. */
+  checkInBackground: () => Promise<void>;
   install: () => Promise<void>;
   openSheet: () => void;
   closeSheet: () => void;
@@ -39,6 +43,22 @@ let pending: Update | null = null;
 
 const useMock = !inTauri && import.meta.env.DEV;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** When the background check last ran (Unix ms), so it runs at most once a day. */
+const LAST_CHECK_KEY = "wipe.lastUpdateCheck";
+const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** The plugin's errors, in words. Anything unrecognised is shown as is. */
+export function describeUpdateError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  const s = raw.toLowerCase();
+  if (s.includes("signature")) return "The update isn't signed with Wipe's key, so it was not installed.";
+  if (/\b(403|429)\b|rate limit/.test(s)) return "GitHub is limiting requests right now. Wipe will try again later.";
+  if (/dns|network|connect|timed out|timeout|offline|unreachable|error sending request/.test(s))
+    return "Wipe couldn't reach GitHub. Check your internet connection.";
+  if (s.includes("valid release json") || /\b404\b/.test(s)) return "No published release was found on GitHub.";
+  return raw;
+}
 
 function describe(u: Update): AvailableUpdate {
   const date = u.date ? Date.parse(u.date.replace(" ", "T").replace(/ \+00:00:00$/, "Z")) : NaN;
@@ -61,7 +81,14 @@ export const useUpdates = create<UpdateStore>((set, get) => ({
   status: { state: "idle" },
   sheetOpen: false,
 
-  check: async () => {
+  checkInBackground: async () => {
+    const last = Number(localStorage.getItem(LAST_CHECK_KEY) ?? 0);
+    if (Date.now() - last < CHECK_EVERY_MS) return;
+    localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
+    await get().check({ quiet: true });
+  },
+
+  check: async ({ quiet = false } = {}) => {
     const busy = get().status.state;
     if (busy === "checking" || busy === "downloading" || busy === "installing") return;
     set({ status: { state: "checking" } });
@@ -84,7 +111,11 @@ export const useUpdates = create<UpdateStore>((set, get) => ({
           : { state: "upToDate", checkedAt: Date.now() },
       });
     } catch (e) {
-      set({ status: { state: "error", message: String(e), update: null } });
+      const message = describeUpdateError(e);
+      set({ status: { state: "error", message, update: null } });
+      // Settings shows the error next to Check now; the background check has no
+      // place on screen, so it leaves a quiet toast.
+      if (quiet) toast({ tone: "info", title: "Couldn't check for updates", detail: message });
     }
   },
 
@@ -123,7 +154,9 @@ export const useUpdates = create<UpdateStore>((set, get) => ({
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
     } catch (e) {
-      set({ status: { state: "error", message: String(e), update } });
+      const message = describeUpdateError(e);
+      set({ status: { state: "error", message, update } });
+      if (!get().sheetOpen) toast({ tone: "error", title: `Wipe ${update.version} was not installed`, detail: message });
     }
   },
 

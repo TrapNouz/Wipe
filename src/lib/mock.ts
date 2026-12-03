@@ -7,6 +7,7 @@ import type {
   Finding,
   HistoryEntry,
   InstalledApp,
+  ScanProgress,
   Session,
   Settings,
   SizeUpdate,
@@ -194,8 +195,31 @@ const scans = new Map<string, Finding[]>();
 const possessive = (name: string) => (name.endsWith("s") ? `${name}'` : `${name}'s`);
 
 /** A plausible set of leftovers: each tier, one in Documents, and a large folder. */
-export async function mockScan(sessionId: string): Promise<Finding[]> {
-  await sleep(1400);
+export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) => void): Promise<Finding[]> {
+  // Roughly what a real scan reports: areas in order, counters ticking up.
+  const areas: [string, number, number][] = [
+    ["Install folder", 1, 1],
+    ["Program Files", 140, 1],
+    ["Program Files (x86)", 90, 0],
+    ["ProgramData", 60, 1],
+    ["AppData\\Roaming", 120, 1],
+    ["AppData\\Local", 210, 1],
+    ["Documents", 40, 1],
+    ["Registry", 900, 2],
+    ["Installed apps", 1, 0],
+    ["Shortcuts", 80, 1],
+    ["Safety check", 0, 0],
+  ];
+  let checked = 0;
+  let found = 0;
+  for (const [area, count, hits] of areas) {
+    for (let step = 0; step < 4; step++) {
+      checked += Math.round(count / 4);
+      if (step === 3) found += hits;
+      onProgress({ area, checked, found });
+      await sleep(70);
+    }
+  }
   const s = sessions.find((x) => x.id === sessionId);
   if (!s) throw new Error("This History entry no longer exists");
   const app = s.appName;

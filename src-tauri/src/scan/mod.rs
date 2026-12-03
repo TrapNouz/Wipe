@@ -8,6 +8,7 @@ pub mod shortcuts;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use winreg::RegKey;
@@ -114,11 +115,66 @@ impl ScanState {
     }
 }
 
-/// Candidates by place, so each is listed once with its most confident tier.
+/// What the scan is doing, for the live counters in the UI. `found` counts candidates
+/// before the safety check, so the final list can be shorter.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub area: String,
+    pub checked: u64,
+    pub found: u64,
+}
+
+/// Don't flood the UI: at most one update per this many milliseconds, plus one per area.
+const PROGRESS_EVERY_MS: u64 = 60;
+
 #[derive(Default)]
-struct Found(HashMap<String, Finding>);
+struct Progress {
+    area: String,
+    checked: u64,
+    last_sent: Option<Instant>,
+    sink: Option<Box<dyn FnMut(ScanProgress)>>,
+}
+
+/// Candidates by place, so each is listed once with its most confident tier, and the
+/// progress reported while they are collected.
+#[derive(Default)]
+struct Found(HashMap<String, Finding>, Progress);
 
 impl Found {
+    /// Starting on a new place to look.
+    fn area(&mut self, area: &str) {
+        self.1.area = area.to_string();
+        self.report(true);
+    }
+
+    /// One more folder, key or shortcut looked at.
+    fn checked(&mut self) {
+        self.1.checked += 1;
+        self.report(false);
+    }
+
+    fn report(&mut self, now: bool) {
+        let found = self.0.len() as u64;
+        let p = &mut self.1;
+        let Some(sink) = p.sink.as_mut() else {
+            return;
+        };
+        let at = Instant::now();
+        let recent = p
+            .last_sent
+            .is_some_and(|t| at.duration_since(t) < Duration::from_millis(PROGRESS_EVERY_MS));
+        if recent && !now {
+            return;
+        }
+        p.last_sent = Some(at);
+        sink(ScanProgress {
+            area: p.area.clone(),
+            checked: p.checked,
+            found,
+        });
+    }
+
     fn add(&mut self, kind: FindingKind, target: String, tier: Tier, reason: String) {
         let key = match kind {
             FindingKind::RegistryKey => KeyPath::parse(&target)
@@ -165,9 +221,26 @@ fn possessive(name: &str) -> String {
     }
 }
 
+/// [`scan_with`] without progress. Tests use this; the app uses [`scan_reporting`].
+#[cfg(test)]
+pub fn scan(session: &Session, apps: &[InstalledApp]) -> Vec<Finding> {
+    scan_with(session, apps, Found::default())
+}
+
+/// [`scan_with`], calling `on_progress` as it goes.
+pub fn scan_reporting(
+    session: &Session,
+    apps: &[InstalledApp],
+    on_progress: impl FnMut(ScanProgress) + 'static,
+) -> Vec<Finding> {
+    let mut found = Found::default();
+    found.1.sink = Some(Box::new(on_progress));
+    scan_with(session, apps, found)
+}
+
 /// Look for what the session's app left behind. `apps` is every app installed now;
 /// anything another app may use is left out (the guard decides, as it will on removal).
-pub fn scan(session: &Session, apps: &[InstalledApp]) -> Vec<Finding> {
+fn scan_with(session: &Session, apps: &[InstalledApp], mut found: Found) -> Vec<Finding> {
     let others = apps
         .iter()
         .filter(|a| a.id != session.app_id)
@@ -184,7 +257,6 @@ pub fn scan(session: &Session, apps: &[InstalledApp]) -> Vec<Finding> {
         publisher_of: possessive(&publisher),
         publisher,
     };
-    let mut found = Found::default();
     if session.source == AppSource::Store {
         store_data(session, &labels, &mut found);
     } else {
@@ -194,6 +266,7 @@ pub fn scan(session: &Session, apps: &[InstalledApp]) -> Vec<Finding> {
         uninstall_entries(session, &labels, &mut found);
         shortcuts(session, &names, &labels, &mut found);
     }
+    found.area("Safety check");
     finish(found, apps, &session.app_id)
 }
 
@@ -230,6 +303,7 @@ fn finish(found: Found, apps: &[InstalledApp], app_id: &str) -> Vec<Finding> {
 }
 
 fn install_folder(session: &Session, l: &Labels, found: &mut Found) {
+    found.area("Install folder");
     if let Some(dir) = &session.install_location
         && dir.is_dir()
     {
@@ -246,6 +320,7 @@ fn install_folder(session: &Session, l: &Labels, found: &mut Found) {
 }
 
 fn store_data(session: &Session, l: &Labels, found: &mut Found) {
+    found.area("App data");
     let (Some(family), Some(local)) = (
         &session.package_family_name,
         std::env::var_os("LOCALAPPDATA"),
@@ -309,7 +384,9 @@ fn subdirs(dir: &Path) -> Vec<(PathBuf, String)> {
 
 fn folders(names: &AppNames, l: &Labels, found: &mut Found) {
     for (root, label) in disk_roots() {
+        found.area(label);
         for (path, name) in subdirs(&root) {
+            found.checked();
             if names.is_publisher(&name) {
                 found.add(
                     FindingKind::Folder,
@@ -321,6 +398,7 @@ fn folders(names: &AppNames, l: &Labels, found: &mut Found) {
                     ),
                 );
                 for (child, child_name) in subdirs(&path) {
+                    found.checked();
                     match names.matches(&child_name) {
                         Some(Match::Exact) => found.add(
                             FindingKind::Folder,
@@ -379,7 +457,9 @@ fn registry(names: &AppNames, l: &Labels, found: &mut Found) {
         ("HKLM", "SOFTWARE"),
         ("HKLM", r"SOFTWARE\WOW6432Node"),
     ] {
+        found.area("Registry");
         for name in subkeys(hive, base) {
+            found.checked();
             let key = format!(r"{hive}\{base}\{name}");
             if names.is_publisher(&name) {
                 found.add(
@@ -392,6 +472,7 @@ fn registry(names: &AppNames, l: &Labels, found: &mut Found) {
                     ),
                 );
                 for child in subkeys(hive, &format!(r"{base}\{name}")) {
+                    found.checked();
                     let child_key = format!(r"{key}\{child}");
                     match names.matches(&child) {
                         Some(Match::Exact) => found.add(
@@ -431,6 +512,7 @@ fn registry(names: &AppNames, l: &Labels, found: &mut Found) {
 }
 
 fn uninstall_entries(session: &Session, l: &Labels, found: &mut Found) {
+    found.area("Installed apps");
     for key in verify::remaining_keys(session) {
         found.add(
             FindingKind::RegistryKey,
@@ -443,7 +525,9 @@ fn uninstall_entries(session: &Session, l: &Labels, found: &mut Found) {
 
 fn shortcuts(session: &Session, names: &AppNames, l: &Labels, found: &mut Found) {
     let exact = |name: &str| names.matches(name) == Some(Match::Exact);
+    found.area("Shortcuts");
     for s in shortcuts::all() {
+        found.checked();
         let stem = s
             .file
             .file_stem()
@@ -637,6 +721,27 @@ mod tests {
         assert!(can_scan(&s));
         s.undone_at = Some(1);
         assert!(!can_scan(&s));
+    }
+
+    #[test]
+    fn progress_reports_each_area_and_throttles_ticks() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let seen = Rc::new(RefCell::new(Vec::<ScanProgress>::new()));
+        let mut found = Found::default();
+        let sink = Rc::clone(&seen);
+        found.1.sink = Some(Box::new(move |p| sink.borrow_mut().push(p)));
+        found.area("Registry");
+        for _ in 0..5000 {
+            found.checked();
+        }
+        found.add(FindingKind::Folder, r"C:\Leftover".into(), Tier::Safe, "r".into());
+        found.area("Shortcuts");
+        let seen = seen.borrow();
+        assert!(seen.len() < 100, "{} updates for 5000 ticks", seen.len());
+        assert_eq!(seen[0].area, "Registry");
+        let last = seen.last().unwrap();
+        assert_eq!((last.area.as_str(), last.checked, last.found), ("Shortcuts", 5000, 1));
     }
 
     #[test]

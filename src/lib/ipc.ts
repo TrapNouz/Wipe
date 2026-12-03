@@ -127,6 +127,13 @@ export interface Finding {
   userData: boolean;
 }
 
+/** Mirrors `scan::ScanProgress`. `found` counts candidates before the safety check. */
+export interface ScanProgress {
+  area: string;
+  checked: number;
+  found: number;
+}
+
 /** Mirrors `scan::CleanReport`. */
 export interface CleanReport {
   session: Session;
@@ -186,9 +193,13 @@ export const ipc = {
       ? (await mock()).mockRemoveEntry(appId, sessionId)
       : invoke<Session>("remove_leftover_entry", { appId, sessionId }),
 
-  /** Look for what an uninstalled app left behind. */
-  scanLeftovers: async (sessionId: string): Promise<Finding[]> =>
-    useMock ? (await mock()).mockScan(sessionId) : invoke<Finding[]>("scan_leftovers", { sessionId }),
+  /** Look for what an uninstalled app left behind; `onProgress` fires as it searches. */
+  scanLeftovers: async (sessionId: string, onProgress: (p: ScanProgress) => void): Promise<Finding[]> => {
+    if (useMock) return (await mock()).mockScan(sessionId, onProgress);
+    const channel = new Channel<ScanProgress>();
+    channel.onmessage = onProgress;
+    return invoke<Finding[]>("scan_leftovers", { sessionId, onProgress: channel });
+  },
 
   /** Remove chosen leftovers by id. Risky ones must also be in `confirmed`. */
   cleanLeftovers: async (sessionId: string, ids: string[], confirmed: string[]): Promise<CleanReport> =>

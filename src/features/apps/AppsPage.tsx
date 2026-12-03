@@ -8,7 +8,8 @@ import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SkeletonRows } from "../../components/ui/Skeleton";
 import { Switch } from "../../components/ui/Switch";
-import { formatBytes, pluralize } from "../../lib/format";
+import { CountUp } from "../../components/ui/CountUp";
+import { formatBytes } from "../../lib/format";
 import { spring } from "../../lib/motion";
 import { useQueryClient } from "@tanstack/react-query";
 import { UninstallSheet } from "../uninstall/UninstallSheet";
@@ -104,9 +105,13 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
       <PageHeader
         title={config.title}
         subtitle={
-          apps.data
-            ? `${pluralize(visible.length, "app")} · ${formatBytes(totalBytes)}`
-            : apps.isError
+          apps.data ? (
+            // Both count up, and the total keeps ticking as sizes are measured.
+            <>
+              <CountUp value={visible.length} /> {visible.length === 1 ? "app" : "apps"} ·{" "}
+              <CountUp value={totalBytes} format={(n) => formatBytes(Math.round(n))} />
+            </>
+          ) : apps.isError
               ? "Could not read installed apps"
               : "Looking for apps…"
         }

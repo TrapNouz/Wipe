@@ -2,8 +2,9 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { CleanReport } from "../../lib/ipc";
 import { formatBytes, pluralize } from "../../lib/format";
-import { spring } from "../../lib/motion";
+import { spring, UNINSTALL_ACTION } from "../../lib/motion";
 import { Button } from "../../components/ui/Button";
+import { CountUp } from "../../components/ui/CountUp";
 import { AlertIcon, CheckIcon, ChevronIcon } from "../../components/icons";
 
 /** After cleaning: space freed, what was removed, and what was not (with reasons). */
@@ -36,13 +37,20 @@ export function CleanSummary({
   return (
     <>
       <div className="flex flex-col items-center text-center">
+        {/* The cleaning ring lands here and becomes the checkmark. */}
         <motion.div
-          initial={{ scale: 0.5, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ ...spring.bouncy, delay: 0.05 }}
-          className={`flex size-16 items-center justify-center rounded-full ${ok ? "bg-success text-white" : "bg-fill text-warning"}`}
+          layoutId={UNINSTALL_ACTION}
+          transition={spring.bouncy}
+          style={{ borderRadius: 999 }}
+          className={`flex size-16 items-center justify-center ${ok ? "bg-success text-white" : "bg-fill text-warning"}`}
         >
-          {ok ? <CheckIcon size={32} strokeWidth={2.4} /> : <AlertIcon size={30} />}
+          <motion.span
+            initial={{ scale: 0.3, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ ...spring.bouncy, delay: 0.12 }}
+          >
+            {ok ? <CheckIcon size={32} strokeWidth={2.4} /> : <AlertIcon size={30} />}
+          </motion.span>
         </motion.div>
         <h2 className="mt-4 text-[17px] font-bold tracking-[-0.02em]">{title}</h2>
         {removed > 0 && (
@@ -52,7 +60,7 @@ export function CleanSummary({
             transition={{ ...spring.smooth, delay: 0.12 }}
             className="mt-3 text-[28px] font-bold tracking-[-0.03em] tabular-nums"
           >
-            {formatBytes(freedBytes)}
+            <CountUp value={freedBytes} format={(n) => formatBytes(Math.round(n))} />
             <span className="ml-1.5 text-[13px] font-medium tracking-normal text-label-2">
               {dry ? "would be freed" : "freed"}
             </span>
