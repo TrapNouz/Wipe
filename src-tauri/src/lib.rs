@@ -45,6 +45,9 @@ pub fn run() {
             commands::history::history_list,
             commands::history::history_undo,
             commands::history::history_reveal,
+            commands::history::history_size,
+            commands::history::history_delete,
+            commands::history::history_clear,
             commands::settings::get_settings,
             commands::settings::set_settings,
         ])

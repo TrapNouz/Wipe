@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { CleanReport } from "../../lib/ipc";
 import { formatBytes, pluralize } from "../../lib/format";
@@ -10,11 +10,18 @@ import { AlertIcon, CheckIcon, ChevronIcon } from "../../components/icons";
 /** After cleaning: space freed, what was removed, and what was not (with reasons). */
 export function CleanSummary({
   report,
+  backupNote,
+  footer,
   onHistory,
   onDone,
 }: {
   report: CleanReport;
-  onHistory: () => void;
+  /** What happens to the backup; shown under the counts. */
+  backupNote: string | null;
+  /** Replaces the Open History / Done buttons (the "Keep the backup?" choice). */
+  footer?: ReactNode;
+  /** Hidden when History is turned off. */
+  onHistory?: () => void;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -67,9 +74,7 @@ export function CleanSummary({
           </motion.p>
         )}
         {counts && <p className="mt-1 text-[13px] text-label-2">{counts}</p>}
-        {!dry && removed > 0 && (
-          <p className="mt-1 text-[12px] text-label-3">Everything removed is backed up. You can undo it in History.</p>
-        )}
+        {!dry && removed > 0 && backupNote && <p className="mt-1 text-[12px] text-label-3">{backupNote}</p>}
       </div>
 
       {notRemoved.length > 0 && (
@@ -109,14 +114,18 @@ export function CleanSummary({
         </div>
       )}
 
-      <div className="mt-6 flex gap-2.5">
-        <Button wide onClick={onHistory}>
-          Open History
-        </Button>
-        <Button wide variant="primary" onClick={onDone} autoFocus>
-          Done
-        </Button>
-      </div>
+      {footer ?? (
+        <div className="mt-6 flex gap-2.5">
+          {onHistory && (
+            <Button wide onClick={onHistory}>
+              Open History
+            </Button>
+          )}
+          <Button wide variant="primary" onClick={onDone} autoFocus>
+            Done
+          </Button>
+        </div>
+      )}
     </>
   );
 }

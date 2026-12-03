@@ -27,6 +27,8 @@ base64 = "0.23.1"
 walkdir = "2.5.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 tauri-plugin-updater = "2"
+zstd = { version = "0.13", features = ["zstdmt"] }
+tar = { version = "0.4", default-features = false }
 
 [profile.release]
 codegen-units = 1
@@ -35,3 +37,7 @@ opt-level = 3
 strip = true
 # Keep the default `panic = "unwind"`: a panic inside one command must not kill the
 # app in the middle of an uninstall.
+
+# zstd compresses backups at level 19; unoptimized C would make dev builds crawl.
+[profile.dev.package.zstd-sys]
+opt-level = 3

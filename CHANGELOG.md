@@ -6,6 +6,27 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Delete History: each entry has a delete button, and "Delete all" clears every entry
+  and its backup. Both say how much space they free and that the uninstalls can no
+  longer be undone.
+- After an uninstall that made a backup, Wipe asks whether to keep it in History (for
+  Undo) or delete it, and says how much disk space it uses. Closing the sheet keeps it.
+- Settings › History and backups › After an uninstall: Ask (default), Keep (always keep
+  the backup in History) or Delete (delete the backup and the History entry when you
+  finish, so there is no History and no Undo).
+
+### Changed
+
+- Backups are much smaller. Each file or folder becomes one solid zstd archive
+  (`.tar.zst`, level 19, or level 12 above 512 MB to stay fast) and each registry key a
+  compressed `.reg.zst`. On real app folders the backups came out 28 to 59% smaller
+  than before (Git: 167 MB to 68 MB). Undo restores them, original modified times
+  included, and still restores backups made by 0.1.0.
+- The restore point setting is now called "Create a System Restore point before
+  uninstalling" and says that turning it off skips System Restore.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

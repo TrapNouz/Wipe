@@ -29,8 +29,12 @@ uninstall is backed up and can be undone from the History screen.
   - Files in use by a running program are skipped, never half deleted.
   - `C:\Windows`, `HKLM\SYSTEM` and Microsoft/Windows component keys are never touched,
     and neither is anything another installed app still uses.
-  - A System Restore point and a backup (`.reg` files plus a zip) are made before
-    anything is removed. Every deletion is logged.
+  - A System Restore point (can be turned off in Settings) and a compressed backup are
+    made before anything is removed. Every deletion is logged.
+  - Backups are small: one zstd-compressed archive per item, often under half the size
+    of a zip. After each uninstall Wipe asks whether to keep the backup in History (for
+    Undo) or delete it; Settings can make it always keep or always delete. History
+    entries can be deleted one by one or all at once.
   - Dry-run mode shows what would be removed without removing it.
 - **Feels native:** a design in the spirit of macOS, with Mica, and light and dark mode
   that follow Windows. Everything moves with spring physics: the Uninstall button turns
@@ -45,9 +49,9 @@ Everything lives in `%APPDATA%\Wipe`:
 
 | Path | What it holds |
 | --- | --- |
-| `backups\<app>-<timestamp>\` | One folder per uninstall: `manifest.json` (shown in History), `registry\*.reg` and `files\*.zip` backups of everything Wipe removed |
+| `backups\<app>-<timestamp>\` | One folder per uninstall: `manifest.json` (shown in History), `registry\*.reg.zst` and `files\*.tar.zst` backups of everything Wipe removed (0.1.0 made `.reg` and `.zip`; both still restore) |
 | `logs\audit-YYYYMM.log` | One JSON line per deletion, refusal and restore. It cannot be turned off. |
-| `settings.json` | Restore point and dry-run settings |
+| `settings.json` | Restore point, dry run, backups and update settings |
 
 Undo in History puts back what Wipe itself removed. It cannot reinstall an app; use the
 System Restore point for that.

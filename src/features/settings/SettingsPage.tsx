@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
-import { inTauri, ipc } from "../../lib/ipc";
+import { inTauri, ipc, type KeepBackups } from "../../lib/ipc";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { spring } from "../../lib/motion";
 import { PageHeader } from "../../components/PageHeader";
 import { Switch } from "../../components/ui/Switch";
@@ -10,6 +11,18 @@ import { useUpdates } from "../../lib/updater";
 import { Button } from "../../components/ui/Button";
 
 const backdropLabel = { mica: "Mica", blur: "Blur", none: "None" } as const;
+
+const keepOptions: { value: KeepBackups; label: string }[] = [
+  { value: "ask", label: "Ask" },
+  { value: "always", label: "Keep" },
+  { value: "never", label: "Delete" },
+];
+
+const keepDetail: Record<KeepBackups, string> = {
+  ask: "Wipe asks whether to keep the backup in History, and says how much space it uses.",
+  always: "Backups stay in History so you can undo. They use disk space until you delete them.",
+  never: "The backup and the History entry are deleted when you finish. You can't undo.",
+};
 
 export function SettingsPage() {
   const info = useQuery({ queryKey: ["system-info"], queryFn: ipc.systemInfo, enabled: inTauri });
@@ -22,8 +35,8 @@ export function SettingsPage() {
       <div className="flex max-w-2xl flex-col gap-6 px-8">
         <Group title="Safety">
           <ToggleRow
-            label="Create a restore point before uninstalling"
-            detail="Lets you roll Windows back if an uninstaller breaks something."
+            label="Create a System Restore point before uninstalling"
+            detail="Lets you roll Windows back if an uninstaller breaks something. Turn it off to skip System Restore."
             checked={settings?.createRestorePoint ?? true}
             onChange={(v) => update({ createRestorePoint: v })}
             disabled={!settings}
@@ -35,6 +48,21 @@ export function SettingsPage() {
             onChange={(v) => update({ dryRun: v })}
             disabled={!settings}
           />
+        </Group>
+        <Group title="History and backups">
+          <div className={`flex items-center justify-between gap-6 px-4 py-3 ${settings ? "" : "opacity-50"}`}>
+            <div className="min-w-0">
+              <div className="text-[13px]">After an uninstall</div>
+              <div className="mt-0.5 text-[12px] text-label-2">{keepDetail[settings?.keepBackups ?? "ask"]}</div>
+            </div>
+            <SegmentedControl
+              id="keep-backups"
+              label="After an uninstall"
+              value={settings?.keepBackups ?? "ask"}
+              options={keepOptions}
+              onChange={(v) => update({ keepBackups: v })}
+            />
+          </div>
         </Group>
         <Group title="Updates">
           <ToggleRow

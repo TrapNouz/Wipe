@@ -194,4 +194,21 @@ impl Session {
     pub fn backup_bytes(&self) -> u64 {
         crate::apps::size::dir_size(&self.dir())
     }
+
+    /// Delete a History entry and its backups for good. Only real sessions (a folder in
+    /// `backups` with a matching manifest) can be deleted. Returns the bytes freed.
+    pub fn delete(id: &str) -> Result<u64, String> {
+        let session = Self::load(id)?;
+        let dir = session.dir();
+        let bytes = session.backup_bytes();
+        let result = std::fs::remove_dir_all(&dir)
+            .map_err(|e| format!("Could not delete the backup of {}: {e}", session.app_name));
+        super::log::audit(
+            id,
+            "history-delete",
+            &dir.to_string_lossy(),
+            result.as_ref().map(|_| ()).map_err(String::as_str),
+        )?;
+        result.map(|()| bytes)
+    }
 }

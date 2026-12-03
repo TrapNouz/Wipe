@@ -49,6 +49,54 @@ pub async fn history_undo(id: String) -> Result<UndoResult, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Size of one entry's backups, for "Keep the backup?" after a cleanup.
+#[tauri::command]
+pub async fn history_size(id: String) -> Result<u64, String> {
+    spawn_blocking(move || Session::load(&id).map(|s| s.backup_bytes()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Delete one entry and its backups. Returns the bytes freed.
+#[tauri::command]
+pub async fn history_delete(id: String) -> Result<u64, String> {
+    spawn_blocking(move || Session::delete(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearResult {
+    deleted: usize,
+    freed_bytes: u64,
+    errors: Vec<String>,
+}
+
+/// Delete every entry and its backups. Entries that fail are reported, the rest go.
+#[tauri::command]
+pub async fn history_clear() -> Result<ClearResult, String> {
+    spawn_blocking(|| {
+        let mut out = ClearResult {
+            deleted: 0,
+            freed_bytes: 0,
+            errors: Vec::new(),
+        };
+        for session in Session::list() {
+            match Session::delete(&session.id) {
+                Ok(bytes) => {
+                    out.deleted += 1;
+                    out.freed_bytes += bytes;
+                }
+                Err(e) => out.errors.push(e),
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Open the session's backup folder in File Explorer.
 #[tauri::command]
 pub fn history_reveal(id: String) -> Result<(), String> {

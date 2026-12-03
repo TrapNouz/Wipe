@@ -15,6 +15,7 @@ import { formatBytes, pluralize } from "../../lib/format";
 import { useNavigate } from "../../app/navigation";
 import { spring, UNINSTALL_ACTION } from "../../lib/motion";
 import { useSettings } from "../../lib/settings";
+import { toast } from "../../lib/toast";
 import { Button } from "../../components/ui/Button";
 import { ProgressRing } from "../../components/ui/ProgressRing";
 import { Sheet } from "../../components/ui/Sheet";
@@ -120,7 +121,46 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
 
   const changed = session !== null && !session.dryRun;
   const busy = stage === "running" || stage === "scanning" || stage === "cleaning";
-  const dismiss = busy ? undefined : () => onClose(changed);
+
+  // What happens to the backup when the sheet closes (Settings > History and backups).
+  const keep = settings?.keepBackups ?? "ask";
+  const hasBackup = session !== null && !session.dryRun && session.items.some((i) => i.removed && i.backup !== null);
+  const askBackup = keep === "ask" && hasBackup;
+  const backupNote = {
+    ask: null,
+    always: "Everything removed is backed up. You can undo it in History.",
+    never: "The backup is deleted when you finish, as set in Settings.",
+  }[keep];
+
+  /** Close the sheet. With History turned off, the entry and its backup go too. */
+  const finish = () => {
+    if (session && keep === "never") {
+      ipc
+        .historyDelete(session.id)
+        .catch((e: unknown) =>
+          toast({ tone: "error", title: "Couldn't delete the backup", detail: `${String(e)} It is still in History.` }),
+        );
+    }
+    onClose(changed);
+  };
+  /** "Delete backup" in the ask choice: delete it now, then close. */
+  const discardBackup = () => {
+    if (!session) return;
+    setWorking(true);
+    ipc
+      .historyDelete(session.id)
+      .then((freed) => toast({ tone: "success", title: "Backup deleted", detail: `Freed ${formatBytes(freed)}.` }))
+      .catch((e: unknown) =>
+        toast({ tone: "error", title: "Couldn't delete the backup", detail: `${String(e)} It is still in History.` }),
+      )
+      .finally(() => onClose(changed));
+  };
+  const backupChoice =
+    askBackup && session ? (
+      <BackupChoice sessionId={session.id} working={working} onKeep={finish} onDelete={discardBackup} />
+    ) : undefined;
+  // Closing without choosing keeps the backup: nothing is lost by accident.
+  const dismiss = busy || working ? undefined : finish;
   const wide = stage === "review" || stage === "cleaning" || stage === "summary";
 
   return (
@@ -183,11 +223,17 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
           {stage === "summary" && report && (
             <CleanSummary
               report={report}
-              onHistory={() => {
-                onClose(changed);
-                navigate("history");
-              }}
-              onDone={() => onClose(changed)}
+              backupNote={backupNote}
+              footer={backupChoice}
+              onHistory={
+                keep === "never"
+                  ? undefined
+                  : () => {
+                      onClose(changed);
+                      navigate("history");
+                    }
+              }
+              onDone={finish}
             />
           )}
           {stage === "result" && (
@@ -205,7 +251,8 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
                   (s) => (canScan(s) ? afterUninstall(s) : setSession(s)),
                 )
               }
-              onDone={() => onClose(changed)}
+              backupChoice={backupChoice}
+              onDone={finish}
             />
           )}
         </motion.div>
@@ -439,6 +486,7 @@ function Result({
   working,
   onRemoveEntry,
   onRecheck,
+  backupChoice,
   onDone,
 }: {
   app: InstalledApp;
@@ -449,8 +497,12 @@ function Result({
   working: boolean;
   onRemoveEntry: () => void;
   onRecheck: () => void;
+  /** "Keep the backup?", shown instead of Done when Settings says to ask. */
+  backupChoice?: ReactNode;
   onDone: () => void;
 }) {
+  const showEntry = session !== null && note === null && canRemoveEntry(session);
+  const showRecheck = session?.uninstaller.status === "stillInstalled";
   const o = session
     ? outcome(session)
     : { tone: "danger" as const, title: `Wipe couldn't uninstall ${app.name}`, detail: null };
@@ -497,22 +549,69 @@ function Result({
       {note && <p className="mt-2 text-center text-[12.5px] text-label-2">{note}</p>}
       {error && <p className="mt-3 rounded-[10px] bg-fill px-3 py-2 text-[12px] text-danger select-text">{error}</p>}
 
-      <div className="mt-6 flex gap-2.5">
-        {/* After a scan, a leftover entry was offered in the review instead. */}
-        {session && note === null && canRemoveEntry(session) && (
-          <Button wide onClick={onRemoveEntry} disabled={working}>
-            Remove leftover entry
-          </Button>
-        )}
-        {session?.uninstaller.status === "stillInstalled" && (
-          <Button wide onClick={onRecheck} disabled={working}>
-            Check again
-          </Button>
-        )}
-        <Button wide variant="primary" onClick={onDone} autoFocus>
-          Done
+      {(!backupChoice || showEntry || showRecheck) && (
+        <div className="mt-6 flex gap-2.5">
+          {/* After a scan, a leftover entry was offered in the review instead. */}
+          {showEntry && (
+            <Button wide onClick={onRemoveEntry} disabled={working}>
+              Remove leftover entry
+            </Button>
+          )}
+          {showRecheck && (
+            <Button wide onClick={onRecheck} disabled={working}>
+              Check again
+            </Button>
+          )}
+          {!backupChoice && (
+            <Button wide variant="primary" onClick={onDone} autoFocus>
+              Done
+            </Button>
+          )}
+        </div>
+      )}
+      {backupChoice}
+    </>
+  );
+}
+
+/**
+ * Asked when an uninstall made a backup and Settings says to ask: keep it in History
+ * (for Undo, using disk space) or delete it now.
+ */
+function BackupChoice({
+  sessionId,
+  working,
+  onKeep,
+  onDelete,
+}: {
+  sessionId: string;
+  working: boolean;
+  onKeep: () => void;
+  onDelete: () => void;
+}) {
+  const size = useQuery({ queryKey: ["history-size", sessionId], queryFn: () => ipc.historySize(sessionId) });
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ ...spring.smooth, delay: 0.15 }}
+      className="mt-5 rounded-[12px] bg-fill p-3.5"
+    >
+      <p className="text-[13px] font-semibold">Keep the backup in History?</p>
+      <p className="mt-1 text-[12.5px] leading-relaxed text-label-2">
+        With a backup you can undo this from History. It is not deleted: it stays on this PC and uses{" "}
+        <span className="font-medium text-label">{size.data === undefined ? "some" : formatBytes(size.data)}</span>{" "}
+        of disk space until you delete it there. Deleting it now frees that space, but you can't undo.
+      </p>
+      <p className="mt-1.5 text-[11.5px] text-label-3">You can stop being asked in Settings › History and backups.</p>
+      <div className="mt-3 flex gap-2.5">
+        <Button wide variant="destructive" onClick={onDelete} disabled={working}>
+          {working ? "Deleting…" : "Delete backup"}
+        </Button>
+        <Button wide variant="primary" onClick={onKeep} disabled={working} autoFocus>
+          Keep in History
         </Button>
       </div>
-    </>
+    </motion.div>
   );
 }

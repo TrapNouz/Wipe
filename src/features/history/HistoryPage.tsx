@@ -9,7 +9,8 @@ import { EmptyState } from "../../components/EmptyState";
 import { Button } from "../../components/ui/Button";
 import { Sheet } from "../../components/ui/Sheet";
 import { SkeletonRows } from "../../components/ui/Skeleton";
-import { CheckIcon, FolderIcon, HistoryIcon, UndoIcon } from "../../components/icons";
+import { CheckIcon, FolderIcon, HistoryIcon, TrashIcon, UndoIcon } from "../../components/icons";
+import { toast } from "../../lib/toast";
 import { toneClass, type Tone } from "../uninstall/copy";
 
 const historyKey = ["history"] as const;
@@ -18,6 +19,8 @@ const historyKey = ["history"] as const;
 export function HistoryPage() {
   const history = useQuery({ queryKey: historyKey, queryFn: ipc.historyList });
   const [undoing, setUndoing] = useState<HistoryEntry | null>(null);
+  /** An entry to delete, or "all". */
+  const [deleting, setDeleting] = useState<HistoryEntry | "all" | null>(null);
   const entries = history.data ?? [];
   const backupBytes = entries.reduce((sum, e) => sum + e.backupBytes, 0);
 
@@ -31,6 +34,14 @@ export function HistoryPage() {
               ? `${pluralize(entries.length, "uninstall")} · ${formatBytes(backupBytes)} of backups`
               : "Nothing yet"
             : "Loading…"
+        }
+        actions={
+          entries.length > 0 && (
+            <Button onClick={() => setDeleting("all")}>
+              <TrashIcon size={14} strokeWidth={2} />
+              Delete all
+            </Button>
+          )
         }
       />
       {history.isPending ? (
@@ -46,12 +57,26 @@ export function HistoryPage() {
       ) : (
         <ul className="flex flex-col gap-2 px-5 pb-8">
           {entries.map((entry, i) => (
-            <HistoryRow key={entry.id} entry={entry} index={i} onUndo={() => setUndoing(entry)} />
+            <HistoryRow
+              key={entry.id}
+              entry={entry}
+              index={i}
+              onUndo={() => setUndoing(entry)}
+              onDelete={() => setDeleting(entry)}
+            />
           ))}
         </ul>
       )}
       <AnimatePresence>
         {undoing && <UndoSheet key={undoing.id} entry={undoing} onClose={() => setUndoing(null)} />}
+        {deleting && (
+          <DeleteSheet
+            key={deleting === "all" ? "all" : deleting.id}
+            target={deleting}
+            entries={entries}
+            onClose={() => setDeleting(null)}
+          />
+        )}
       </AnimatePresence>
     </div>
   );
@@ -79,7 +104,17 @@ function badge(e: HistoryEntry): { label: string; tone: Tone } {
 
 const canUndo = (e: HistoryEntry) => !e.undoneAt && e.items.some((i) => i.removed && !i.restored);
 
-function HistoryRow({ entry, index, onUndo }: { entry: HistoryEntry; index: number; onUndo: () => void }) {
+function HistoryRow({
+  entry,
+  index,
+  onUndo,
+  onDelete,
+}: {
+  entry: HistoryEntry;
+  index: number;
+  onUndo: () => void;
+  onDelete: () => void;
+}) {
   const b = badge(entry);
   const removed = entry.items.filter((i) => i.removed).length;
   const when = new Date(entry.startedAt * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -120,6 +155,17 @@ function HistoryRow({ entry, index, onUndo }: { entry: HistoryEntry; index: numb
           <FolderIcon size={16} />
         </motion.button>
       )}
+      <motion.button
+        type="button"
+        aria-label={`Delete ${entry.appName} from History`}
+        title="Delete from History"
+        whileTap={{ scale: 0.9 }}
+        transition={spring.snappy}
+        onClick={onDelete}
+        className="flex size-8 items-center justify-center rounded-[9px] text-label-2 hover:bg-fill hover:text-danger"
+      >
+        <TrashIcon size={16} />
+      </motion.button>
       {canUndo(entry) && (
         <Button variant="secondary" onClick={onUndo}>
           <UndoIcon size={14} strokeWidth={2} />
@@ -205,6 +251,71 @@ function UndoSheet({ entry, onClose }: { entry: HistoryEntry; onClose: () => voi
             </Button>
           </>
         )}
+      </div>
+    </Sheet>
+  );
+}
+
+/** Confirm deleting one entry, or all of them. Deleted backups can't be undone. */
+function DeleteSheet({
+  target,
+  entries,
+  onClose,
+}: {
+  target: HistoryEntry | "all";
+  entries: HistoryEntry[];
+  onClose: () => void;
+}) {
+  const client = useQueryClient();
+  const all = target === "all";
+  const bytes = all ? entries.reduce((sum, e) => sum + e.backupBytes, 0) : target.backupBytes;
+  const remove = useMutation({
+    mutationFn: async () => {
+      if (!all) return { freed: await ipc.historyDelete(target.id), errors: [] as string[] };
+      const r = await ipc.historyClear();
+      return { freed: r.freedBytes, errors: r.errors };
+    },
+    onSuccess: ({ freed, errors }) => {
+      if (errors.length === 0) {
+        toast({ tone: "success", title: `Freed ${formatBytes(freed)}`, detail: all ? "History is empty." : undefined });
+        onClose();
+      }
+    },
+    onSettled: () => void client.invalidateQueries({ queryKey: historyKey }),
+  });
+  const errors = remove.data?.errors ?? (remove.error ? [String(remove.error)] : []);
+
+  return (
+    <Sheet label={all ? "Delete all History" : `Delete ${target.appName} from History`} onDismiss={remove.isPending ? undefined : onClose}>
+      <div className="flex flex-col items-center text-center">
+        {all ? (
+          <span className="flex size-14 items-center justify-center rounded-full bg-danger/10 text-danger">
+            <TrashIcon size={26} />
+          </span>
+        ) : (
+          <SessionIcon name={target.appName} icon={target.icon} />
+        )}
+        <h2 className="mt-4 text-[17px] font-bold tracking-[-0.02em]">
+          {all ? "Delete all History?" : `Delete ${target.appName} from History?`}
+        </h2>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-label-2">
+          {all
+            ? `Wipe deletes ${pluralize(entries.length, "entry", "entries")} and ${formatBytes(bytes)} of backups. You won't be able to undo any of these uninstalls.`
+            : `Wipe deletes this entry and its ${formatBytes(bytes)} backup. You won't be able to undo this uninstall.`}
+        </p>
+        {errors.map((e) => (
+          <p key={e} className="mt-2 w-full rounded-[10px] bg-fill px-3 py-2 text-left text-[12px] text-danger select-text">
+            {e}
+          </p>
+        ))}
+      </div>
+      <div className="mt-6 flex gap-2.5">
+        <Button wide onClick={onClose} disabled={remove.isPending} autoFocus>
+          {errors.length ? "Close" : "Cancel"}
+        </Button>
+        <Button wide variant="destructive" onClick={() => remove.mutate()} disabled={remove.isPending}>
+          {remove.isPending ? "Deleting…" : all ? `Delete ${formatBytes(bytes)}` : "Delete"}
+        </Button>
       </div>
     </Sheet>
   );

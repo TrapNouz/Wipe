@@ -97,9 +97,9 @@ impl<'a> Remover<'a> {
                 if !key.exists() {
                     return Err(format!("{shown} no longer exists"));
                 }
-                let rel = format!("registry\\{n}.reg");
+                let rel = format!("registry\\{n}.reg.zst");
                 if !self.dry_run {
-                    backup::export_key(&key.display(), &dir.join(&rel))?;
+                    backup::export_key_packed(&key.display(), &dir.join(&rel))?;
                 }
                 (ItemKind::RegistryKey, rel, 0)
             }
@@ -111,11 +111,11 @@ impl<'a> Remover<'a> {
                 } else {
                     ItemKind::File
                 };
-                let rel = format!("files\\{n}.zip");
+                let rel = format!("files\\{n}.tar.zst");
                 let size = if self.dry_run {
                     crate::apps::size::dir_size(path).max(meta.len())
                 } else {
-                    backup::zip_path(path, &dir.join(&rel))?
+                    backup::pack_path(path, &dir.join(&rel))?
                 };
                 (kind, rel, size)
             }
@@ -263,7 +263,7 @@ fn restore_item(
     match kind {
         ItemKind::RegistryKey => backup::import_key(backup),
         ItemKind::File | ItemKind::Folder => {
-            let r = backup::unzip_to(backup, &PathBuf::from(target), kind == ItemKind::File)?;
+            let r = backup::restore_path(backup, &PathBuf::from(target), kind == ItemKind::File)?;
             report.skipped_files += r.skipped;
             Ok(())
         }

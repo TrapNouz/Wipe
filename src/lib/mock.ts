@@ -3,6 +3,7 @@
  * into release builds: ipc.ts only imports it when import.meta.env.DEV is true.
  */
 import type {
+  ClearResult,
   CleanReport,
   Finding,
   HistoryEntry,
@@ -83,7 +84,7 @@ export async function mockMeasureSizes(onSize: (u: SizeUpdate) => void): Promise
 // ---- Uninstall, History and Settings (kept in memory) ----
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let settings: Settings = { createRestorePoint: true, dryRun: false, checkForUpdates: true };
+let settings: Settings = { createRestorePoint: true, dryRun: false, checkForUpdates: true, keepBackups: "ask" };
 const sessions: Session[] = [];
 let stop = false;
 
@@ -177,9 +178,35 @@ export async function mockRemoveEntry(_appId: string, sessionId: string | null):
   return structuredClone(s);
 }
 
+/** Backups are compressed: about a third of what was removed. */
+const backupBytes = (s: Session) =>
+  Math.round(s.items.filter((i) => i.backup).reduce((sum, i) => sum + i.sizeBytes, 0) * 0.32) + 2048;
+
 export async function mockHistory(): Promise<HistoryEntry[]> {
   await sleep(300);
-  return sessions.map((s) => ({ ...structuredClone(s), backupBytes: s.items.length * 2048 }));
+  return sessions.map((s) => ({ ...structuredClone(s), backupBytes: backupBytes(s) }));
+}
+
+export async function mockHistorySize(id: string): Promise<number> {
+  const s = sessions.find((x) => x.id === id);
+  if (!s) throw new Error("This History entry no longer exists");
+  return backupBytes(s);
+}
+
+export async function mockHistoryDelete(id: string): Promise<number> {
+  await sleep(250);
+  const i = sessions.findIndex((x) => x.id === id);
+  if (i < 0) throw new Error("This History entry no longer exists");
+  const bytes = backupBytes(sessions[i]!);
+  sessions.splice(i, 1);
+  return bytes;
+}
+
+export async function mockHistoryClear(): Promise<ClearResult> {
+  await sleep(400);
+  const freedBytes = sessions.reduce((sum, s) => sum + backupBytes(s), 0);
+  const deleted = sessions.splice(0).length;
+  return { deleted, freedBytes, errors: [] };
 }
 
 export async function mockUndo(id: string): Promise<UndoResult> {

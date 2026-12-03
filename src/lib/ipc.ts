@@ -145,11 +145,22 @@ export interface CleanReport {
   notRemoved: { target: string; kind: FindingKind; reason: string }[];
 }
 
+/** Mirrors `settings::KeepBackups`: what happens to a backup once an uninstall is finished. */
+export type KeepBackups = "ask" | "always" | "never";
+
 /** Mirrors `settings::Settings`. */
 export interface Settings {
   createRestorePoint: boolean;
   dryRun: boolean;
   checkForUpdates: boolean;
+  keepBackups: KeepBackups;
+}
+
+/** Mirrors `commands::history::ClearResult`. */
+export interface ClearResult {
+  deleted: number;
+  freedBytes: number;
+  errors: string[];
 }
 
 /** In `npm run dev` outside Tauri, serve sample data so the UI can be checked in a browser. */
@@ -220,6 +231,18 @@ export const ipc = {
     useMock ? (await mock()).mockUndo(id) : invoke<UndoResult>("history_undo", { id }),
 
   historyReveal: async (id: string): Promise<void> => (useMock ? undefined : invoke<void>("history_reveal", { id })),
+
+  /** Size of one entry's backups on disk. */
+  historySize: async (id: string): Promise<number> =>
+    useMock ? (await mock()).mockHistorySize(id) : invoke<number>("history_size", { id }),
+
+  /** Delete one entry and its backups for good. Resolves with the bytes freed. */
+  historyDelete: async (id: string): Promise<number> =>
+    useMock ? (await mock()).mockHistoryDelete(id) : invoke<number>("history_delete", { id }),
+
+  /** Delete every entry and its backups. */
+  historyClear: async (): Promise<ClearResult> =>
+    useMock ? (await mock()).mockHistoryClear() : invoke<ClearResult>("history_clear"),
 
   getSettings: async (): Promise<Settings> =>
     useMock ? (await mock()).mockGetSettings() : invoke<Settings>("get_settings"),

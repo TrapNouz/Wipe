@@ -16,6 +16,21 @@ pub struct Settings {
     pub dry_run: bool,
     /// Look for a new version of Wipe at startup.
     pub check_for_updates: bool,
+    /// What happens to an uninstall's backup once it is finished.
+    pub keep_backups: KeepBackups,
+}
+
+/// What happens to an uninstall's History entry and backup once it is finished.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeepBackups {
+    /// Ask each time, saying how much space the backup uses.
+    #[default]
+    Ask,
+    /// Keep it in History, for Undo.
+    Always,
+    /// Delete it (and the History entry) right away: no Undo.
+    Never,
 }
 
 impl Default for Settings {
@@ -24,6 +39,7 @@ impl Default for Settings {
             create_restore_point: true,
             dry_run: false,
             check_for_updates: true,
+            keep_backups: KeepBackups::Ask,
         }
     }
 }
@@ -71,5 +87,8 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"dryRun":true}"#).unwrap();
         assert!(s.dry_run);
         assert!(s.create_restore_point);
+        assert_eq!(s.keep_backups, KeepBackups::Ask);
+        let s: Settings = serde_json::from_str(r#"{"keepBackups":"never"}"#).unwrap();
+        assert_eq!(s.keep_backups, KeepBackups::Never);
     }
 }
