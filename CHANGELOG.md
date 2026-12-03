@@ -6,6 +6,8 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-03
+
 ### Added
 
 - Project scaffold: Tauri 2, React, TypeScript, Vite, Tailwind and Framer Motion.
