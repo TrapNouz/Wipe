@@ -6,6 +6,22 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The cleanup summary lists what was removed (biggest first): each folder, shortcut and
+  registry key, with where it was and its size, next to the "Not removed" list.
+
+### Fixed
+
+- Uninstalling a Steam game no longer loads forever. Steam's `steam://uninstall/...`
+  command is now opened the way a click would, as your normal user, and Wipe waits for
+  the game to be removed instead of waiting for Steam to close (it never does). The
+  same goes for other launchers that use such links, like Ubisoft Connect. The sheet
+  says to confirm in Steam.
+- An uninstaller that leaves a program running (a browser page it opened, a launcher)
+  no longer keeps Wipe waiting: once the app is gone, Wipe waits 10 more seconds and
+  moves on.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

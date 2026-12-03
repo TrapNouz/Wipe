@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import type { CleanReport } from "../../lib/ipc";
+import type { CleanReport, RemovedItem } from "../../lib/ipc";
 import { formatBytes, pluralize } from "../../lib/format";
 import { spring, UNINSTALL_ACTION } from "../../lib/motion";
 import { Button } from "../../components/ui/Button";
 import { CountUp } from "../../components/ui/CountUp";
-import { AlertIcon, CheckIcon, ChevronIcon } from "../../components/icons";
+import { AlertIcon, CheckIcon, ChevronIcon, FolderIcon, KeyIcon, ShortcutIcon } from "../../components/icons";
 
 /** After cleaning: space freed, what was removed, and what was not (with reasons). */
 export function CleanSummary({
@@ -24,9 +24,12 @@ export function CleanSummary({
   onHistory?: () => void;
   onDone: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const { session, removed, alreadyGone, freedBytes, notRemoved } = report;
   const dry = session.dryRun;
+  // What this cleanup took away (in a dry run: what it would take away), biggest first.
+  const gone = session.items
+    .filter((i) => (dry ? i.error === null : i.removed))
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
   const ok = removed + alreadyGone > 0 || notRemoved.length === 0;
 
   const title = dry
@@ -77,42 +80,27 @@ export function CleanSummary({
         {!dry && removed > 0 && backupNote && <p className="mt-1 text-[12px] text-label-3">{backupNote}</p>}
       </div>
 
-      {notRemoved.length > 0 && (
-        <div className="mt-5 rounded-[12px] bg-fill">
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-            className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px]"
-          >
-            <motion.span animate={{ rotate: open ? 90 : 0 }} transition={spring.snappy} className="text-label-3">
-              <ChevronIcon size={14} strokeWidth={2.2} />
-            </motion.span>
-            <span className="font-semibold">Not removed</span>
-            <span className="ml-auto text-label-2">{notRemoved.length}</span>
-          </button>
-          <AnimatePresence initial={false}>
-            {open && (
-              <motion.ul
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={spring.smooth}
-                className="max-h-[30vh] overflow-y-auto"
-              >
-                {notRemoved.map((n) => (
-                  <li key={n.target} className="border-t border-separator px-3 py-2 select-text">
-                    <div className="truncate text-[12px] font-medium" title={n.target}>
-                      {n.target}
-                    </div>
-                    <div className="mt-0.5 text-[11.5px] text-label-2">{n.reason}</div>
-                  </li>
-                ))}
-              </motion.ul>
-            )}
-          </AnimatePresence>
-        </div>
-      )}
+      <div className="mt-5 flex flex-col gap-2">
+        {gone.length > 0 && (
+          <Section title={dry ? "Would be removed" : "Removed"} count={gone.length} defaultOpen>
+            {gone.map((item, i) => (
+              <RemovedRow key={`${item.target}-${i}`} item={item} />
+            ))}
+          </Section>
+        )}
+        {notRemoved.length > 0 && (
+          <Section title="Not removed" count={notRemoved.length}>
+            {notRemoved.map((n) => (
+              <li key={n.target} className="border-t border-separator px-3 py-2 select-text">
+                <div className="truncate text-[12px] font-medium" title={n.target}>
+                  {n.target}
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-label-2">{n.reason}</div>
+              </li>
+            ))}
+          </Section>
+        )}
+      </div>
 
       {footer ?? (
         <div className="mt-6 flex gap-2.5">
@@ -127,5 +115,74 @@ export function CleanSummary({
         </div>
       )}
     </>
+  );
+}
+
+/** A list that opens and closes, with a count. */
+function Section({
+  title,
+  count,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  count: number;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-[12px] bg-fill">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px]"
+      >
+        <motion.span animate={{ rotate: open ? 90 : 0 }} transition={spring.snappy} className="text-label-3">
+          <ChevronIcon size={14} strokeWidth={2.2} />
+        </motion.span>
+        <span className="font-semibold">{title}</span>
+        <span className="ml-auto text-label-2">{count}</span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.ul
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={spring.smooth}
+            className="max-h-[26vh] overflow-y-auto"
+          >
+            {children}
+          </motion.ul>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const kindLabel = { registryKey: "Registry key", folder: "Folder", file: "File" } as const;
+
+/** One removed item: its icon, name, where it was and how big it was. */
+function RemovedRow({ item }: { item: RemovedItem }) {
+  const shortcut = item.kind === "file" && item.target.toLowerCase().endsWith(".lnk");
+  const Icon = item.kind === "registryKey" ? KeyIcon : shortcut ? ShortcutIcon : FolderIcon;
+  const cut = item.target.lastIndexOf("\\");
+  const name = cut < 0 ? item.target : item.target.slice(cut + 1);
+  const parent = cut < 0 ? "" : item.target.slice(0, cut);
+  return (
+    <li className="flex items-center gap-2.5 border-t border-separator px-3 py-2 select-text" title={item.target}>
+      <Icon size={15} className="shrink-0 text-label-2" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12px] font-medium">{name.replace(/\.lnk$/i, "")}</div>
+        <div className="truncate text-[11.5px] text-label-3">
+          {shortcut ? "Shortcut" : kindLabel[item.kind]} · {parent}
+        </div>
+      </div>
+      {item.kind !== "registryKey" && (
+        <span className="shrink-0 text-[12px] tabular-nums text-label-2">{formatBytes(item.sizeBytes)}</span>
+      )}
+    </li>
   );
 }

@@ -181,7 +181,10 @@ fn delete(target: &Target) -> Result<(), String> {
             };
             res.map_err(|e| {
                 if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
-                    format!("Windows refused to delete part of {}: access is denied", path.display())
+                    format!(
+                        "Windows refused to delete part of {}: access is denied",
+                        path.display()
+                    )
                 } else {
                     format!("Could not delete {}: {e}", path.display())
                 }
@@ -237,10 +240,12 @@ pub fn undo(session: &mut Session) -> Result<UndoReport, String> {
             }
             // Putting back an HKLM key or a Program Files folder needs the same rights
             // removing it did.
-            Err(e) if !crate::system::is_elevated() && restore_needs_admin(item, &e) => report.errors.push(format!(
-                "{}: needs administrator rights. Run Wipe as administrator and undo again",
-                item.target
-            )),
+            Err(e) if !crate::system::is_elevated() && restore_needs_admin(item, &e) => {
+                report.errors.push(format!(
+                    "{}: needs administrator rights. Run Wipe as administrator and undo again",
+                    item.target
+                ))
+            }
             Err(e) => report.errors.push(e),
         }
     }
@@ -280,10 +285,12 @@ mod tests {
     fn admin_only_targets_are_found_before_anything_is_touched() {
         let elevated = crate::system::is_elevated();
         let hklm = Target::RegistryKey(
-            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\WipeTestMissing".into(),
+            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\WipeTestMissing"
+                .into(),
         );
-        let program_files =
-            Target::Path(PathBuf::from(std::env::var("ProgramFiles").unwrap()).join("Common Files"));
+        let program_files = Target::Path(
+            PathBuf::from(std::env::var("ProgramFiles").unwrap()).join("Common Files"),
+        );
         assert_eq!(needs_admin(&hklm), !elevated);
         assert_eq!(needs_admin(&program_files), !elevated);
 
@@ -291,7 +298,12 @@ mod tests {
         std::fs::create_dir_all(&own).unwrap();
         assert!(!needs_admin(&Target::Path(own.clone())));
         std::fs::remove_dir(&own).unwrap();
-        assert!(!needs_admin(&Target::Path(own)), "a missing path is not 'denied'");
-        assert!(!needs_admin(&Target::RegistryKey(r"HKCU\SOFTWARE\WipeTestMissing\Child".into())));
+        assert!(
+            !needs_admin(&Target::Path(own)),
+            "a missing path is not 'denied'"
+        );
+        assert!(!needs_admin(&Target::RegistryKey(
+            r"HKCU\SOFTWARE\WipeTestMissing\Child".into()
+        )));
     }
 }

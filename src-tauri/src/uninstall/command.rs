@@ -62,6 +62,28 @@ pub fn plan(app: &InstalledApp) -> Plan {
     }
 }
 
+/// The `steam://uninstall/123` style link in a launcher's uninstall command
+/// (`"...\steam.exe" steam://uninstall/123`, `Uplay.exe uplay://uninstall/635`). Such
+/// commands hand the job to the launcher's own window and the launcher keeps running,
+/// so Wipe must not wait for the process: it opens the link and watches the app instead.
+pub fn launcher_url(command: &str) -> Option<String> {
+    let (_, args) = split(command);
+    args.split_whitespace()
+        .map(|a| a.trim_matches('"'))
+        .find(|a| {
+            let Some((scheme, rest)) = a.split_once("://") else {
+                return false;
+            };
+            !scheme.is_empty()
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+                && !["http", "https", "file"].contains(&scheme.to_ascii_lowercase().as_str())
+                && rest.to_ascii_lowercase().starts_with("uninstall")
+        })
+        .map(str::to_string)
+}
+
 /// Split a command line into the program and its arguments, for ShellExecute.
 pub fn split(command: &str) -> (String, String) {
     let cmd = command.trim();
@@ -134,6 +156,25 @@ mod tests {
             std::env::var("SystemRoot").unwrap()
         );
         assert_eq!(plan(&app(Some(&notepad), None)), Plan::Command(notepad));
+    }
+
+    #[test]
+    fn finds_launcher_uninstall_links() {
+        assert_eq!(
+            launcher_url(r#""C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/1164940"#)
+                .as_deref(),
+            Some("steam://uninstall/1164940")
+        );
+        assert_eq!(
+            launcher_url(r#""C:\Ubisoft\Uplay.exe" "uplay://uninstall/635""#).as_deref(),
+            Some("uplay://uninstall/635")
+        );
+        assert_eq!(launcher_url(r#""C:\A\unins000.exe" /SILENT"#), None);
+        assert_eq!(
+            launcher_url(r#""C:\A\x.exe" https://uninstall.example.com"#),
+            None
+        );
+        assert_eq!(launcher_url(r#""C:\Steam\steam.exe" steam://run/10"#), None);
     }
 
     #[test]

@@ -21,7 +21,7 @@ import { ProgressRing } from "../../components/ui/ProgressRing";
 import { Sheet } from "../../components/ui/Sheet";
 import { AlertIcon, CheckIcon, ShieldIcon } from "../../components/icons";
 import { AppIcon } from "../apps/AppIcon";
-import { canRemoveEntry, canScan, outcome, restorePointLine, toneClass } from "./copy";
+import { canRemoveEntry, canScan, launcherName, outcome, restorePointLine, toneClass } from "./copy";
 import { CleanSummary } from "./CleanSummary";
 import { LeftoverReview } from "./LeftoverReview";
 import { ScanRadar } from "./ScanRadar";
@@ -337,6 +337,9 @@ function Note({ children }: { children: ReactNode }) {
 const order: UninstallPhase[] = ["restorePoint", "uninstalling", "verifying", "done"];
 
 function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: UninstallPhase | null; restorePoint: boolean }) {
+  // Steam and other launchers uninstall in their own window and keep running: Wipe
+  // waits for the game to disappear instead.
+  const launcher = launcherName(app.uninstallString ?? app.quietUninstallString);
   const [showStop, setShowStop] = useState(false);
   const [stopping, setStopping] = useState(false);
   useEffect(() => {
@@ -347,7 +350,15 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
 
   const steps: { phase: UninstallPhase; label: string }[] = [
     ...(restorePoint ? [{ phase: "restorePoint" as const, label: "Creating a restore point" }] : []),
-    { phase: "uninstalling", label: app.source === "store" ? "Removing the package" : "Running the uninstaller" },
+    {
+      phase: "uninstalling",
+      label:
+        app.source === "store"
+          ? "Removing the package"
+          : launcher
+            ? `Waiting for ${launcher} to remove it`
+            : "Running the uninstaller",
+    },
     { phase: "verifying", label: "Checking what's left" },
   ];
   const current = phase ? order.indexOf(phase) : -1;
@@ -360,7 +371,9 @@ function Running({ app, phase, restorePoint }: { app: InstalledApp; phase: Unins
       <Header app={app} title={`Uninstalling ${app.name}`}>
         <p className="mt-1.5 text-[13px] text-label-2">
           {phase === "uninstalling" && app.source !== "store"
-            ? "Finish the steps in the uninstaller's window."
+            ? launcher
+              ? `Confirm the uninstall in ${launcher}. Wipe continues once it's removed.`
+              : "Finish the steps in the uninstaller's window."
             : "This takes a moment."}
         </p>
       </Header>

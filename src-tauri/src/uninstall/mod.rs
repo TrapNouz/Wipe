@@ -121,13 +121,29 @@ pub fn run(
                 None
             }
         },
-        (Plan::Command(line), false) => match process::run_and_wait(line, control.stop_flag()) {
-            Ok(f) => Some(f),
-            Err(e) => {
-                set(&mut session, UninstallStatus::Failed, Some(e));
-                None
+        (Plan::Command(line), false) => {
+            let result = {
+                // "Gone" means the app changed from how it looked before: its entry is
+                // removed or its folder deleted. An entry whose folder was already
+                // missing only counts once the entry goes too.
+                let before = verify::status(&session);
+                let gone = || {
+                    let now = verify::status(&session);
+                    now != UninstallStatus::StillInstalled && now != before
+                };
+                match command::launcher_url(line) {
+                    Some(url) => process::hand_to_launcher(&url, control.stop_flag(), &gone),
+                    None => process::run_and_wait(line, control.stop_flag(), &gone),
+                }
+            };
+            match result {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    set(&mut session, UninstallStatus::Failed, Some(e));
+                    None
+                }
             }
-        },
+        }
     };
 
     if let Some(finished) = finished {

@@ -76,3 +76,15 @@ export const toneClass: Record<Tone, string> = {
   danger: "text-danger",
   neutral: "text-label-2",
 };
+
+const launchers: Record<string, string> = { steam: "Steam", uplay: "Ubisoft Connect" };
+
+/**
+ * The launcher that uninstalls an app (`steam.exe steam://uninstall/123` -> "Steam"), or
+ * null for an ordinary uninstaller. Mirrors `uninstall::command::launcher_url`.
+ */
+export function launcherName(uninstallString: string | null): string | null {
+  const scheme = uninstallString?.match(/(?:^|[\s"])([a-z][a-z0-9+.-]*):\/\/uninstall/i)?.[1]?.toLowerCase();
+  if (!scheme || ["http", "https", "file"].includes(scheme)) return null;
+  return launchers[scheme] ?? scheme.charAt(0).toUpperCase() + scheme.slice(1);
+}

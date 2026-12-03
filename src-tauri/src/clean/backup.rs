@@ -47,7 +47,10 @@ fn decoder(file: File) -> io::Result<zstd::Decoder<'static, io::BufReader<File>>
 
 /// Whether a backup file is in the 0.2.0 format.
 pub fn is_packed(backup: &Path) -> bool {
-    backup.to_string_lossy().to_ascii_lowercase().ends_with(".zst")
+    backup
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .ends_with(".zst")
 }
 
 /// `reg.exe` from System32, never from PATH.
@@ -143,14 +146,19 @@ pub fn pack_path(target: &Path, out_file: &Path) -> Result<u64, String> {
         std::fs::create_dir_all(parent).map_err(|e| fail(&e))?;
     }
     let meta = std::fs::symlink_metadata(target).map_err(|e| fail(&e))?;
-    let total = if meta.is_file() { meta.len() } else { files_size(target) };
+    let total = if meta.is_file() {
+        meta.len()
+    } else {
+        files_size(target)
+    };
     let file = File::create(out_file).map_err(|e| fail(&e))?;
     let mut tar = tar::Builder::new(encoder(file, total).map_err(|e| fail(&e))?);
     tar.follow_symlinks(false);
 
     if meta.is_file() {
         let name = target.file_name().ok_or_else(|| fail(&"no file name"))?;
-        tar.append_path_with_name(target, name).map_err(|e| fail(&e))?;
+        tar.append_path_with_name(target, name)
+            .map_err(|e| fail(&e))?;
     } else {
         for entry in WalkDir::new(target).follow_links(false).min_depth(1) {
             let entry = entry.map_err(|e| fail(&e))?;
@@ -184,10 +192,16 @@ pub fn unpack_to(archive: &Path, target: &Path, is_file: bool) -> Result<Unzippe
         let mut entry = entry.map_err(|e| fail(&e))?;
         let rel = entry.path().map_err(|e| fail(&e))?.into_owned();
         // Only plain names: nothing absolute and no `..`, so nothing escapes `target`.
-        if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        if rel.as_os_str().is_empty()
+            || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+        {
             continue;
         }
-        let dest = if is_file { target.to_path_buf() } else { target.join(&rel) };
+        let dest = if is_file {
+            target.to_path_buf()
+        } else {
+            target.join(&rel)
+        };
         let kind = entry.header().entry_type();
         if kind.is_dir() {
             std::fs::create_dir_all(&dest).map_err(|e| fail(&e))?;
@@ -385,7 +399,12 @@ mod tests {
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("z.txt"), "deep").unwrap();
         let old = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
-        File::options().write(true).open(src.join("a.txt")).unwrap().set_modified(old).unwrap();
+        File::options()
+            .write(true)
+            .open(src.join("a.txt"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
 
         let packed = dir.join("files\\1.tar.zst");
         assert_eq!(pack_path(&src, &packed).unwrap(), 12);
@@ -395,10 +414,25 @@ mod tests {
         std::fs::create_dir_all(src.join("sub")).unwrap();
         std::fs::write(src.join("sub\\b.bin"), "new").unwrap();
         let r = restore_path(&packed, &src, false).unwrap();
-        assert_eq!(r, Unzipped { restored: 2, skipped: 1 });
+        assert_eq!(
+            r,
+            Unzipped {
+                restored: 2,
+                skipped: 1
+            }
+        );
         assert_eq!(std::fs::read_to_string(src.join("a.txt")).unwrap(), "hello");
-        assert_eq!(std::fs::metadata(src.join("a.txt")).unwrap().modified().unwrap(), old);
-        assert_eq!(std::fs::read_to_string(src.join("sub\\b.bin")).unwrap(), "new");
+        assert_eq!(
+            std::fs::metadata(src.join("a.txt"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            old
+        );
+        assert_eq!(
+            std::fs::read_to_string(src.join("sub\\b.bin")).unwrap(),
+            "new"
+        );
         assert_eq!(std::fs::read_to_string(deep.join("z.txt")).unwrap(), "deep");
         assert!(src.join("sub\\empty").is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -446,13 +480,23 @@ mod tests {
         let packed = dir.join("registry\\1.reg.zst");
         export_key_packed(&format!(r"HKCU\{path}"), &packed).unwrap();
         assert!(packed.exists());
-        assert!(!dir.join("registry\\1.reg").exists(), "the plain export is removed");
+        assert!(
+            !dir.join("registry\\1.reg").exists(),
+            "the plain export is removed"
+        );
 
         hkcu.delete_subkey_all(&path).unwrap();
         import_key(&packed).unwrap();
-        let back: String = hkcu.open_subkey(format!(r"{path}\Child")).unwrap().get_value("Name").unwrap();
+        let back: String = hkcu
+            .open_subkey(format!(r"{path}\Child"))
+            .unwrap()
+            .get_value("Name")
+            .unwrap();
         assert_eq!(back, "value with ünïcode");
-        assert!(!dir.join("registry\\1.reg").exists(), "the unpacked copy is removed");
+        assert!(
+            !dir.join("registry\\1.reg").exists(),
+            "the unpacked copy is removed"
+        );
         hkcu.delete_subkey_all(&path).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

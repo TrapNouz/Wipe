@@ -5,7 +5,7 @@
 //! process is started inside a job object and Wipe waits until the job is empty.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_CANCELLED, ERROR_ELEVATION_REQUIRED, HANDLE, WAIT_OBJECT_0,
@@ -49,8 +49,19 @@ pub enum Finished {
     StoppedWaiting,
 }
 
+/// After the app is confirmed gone, how long to keep waiting for processes the
+/// uninstaller left running (a browser it opened, a launcher, a tray app).
+const GONE_GRACE: Duration = Duration::from_secs(10);
+
 /// Run `command_line` and wait. `stop` ends the wait early without killing anything.
-pub fn run_and_wait(command_line: &str, stop: &AtomicBool) -> Result<Finished, String> {
+/// `gone` says whether the app is confirmed removed; once the uninstaller's own process
+/// has exited and the app has been gone for [`GONE_GRACE`], leftover processes are not
+/// waited for.
+pub fn run_and_wait(
+    command_line: &str,
+    stop: &AtomicBool,
+    gone: &dyn Fn() -> bool,
+) -> Result<Finished, String> {
     // SAFETY: plain Win32 calls; every handle is wrapped in `Owned`.
     unsafe {
         let job = CreateJobObjectW(None, PCWSTR::null()).ok().map(Owned);
@@ -92,14 +103,56 @@ pub fn run_and_wait(command_line: &str, stop: &AtomicBool) -> Result<Finished, S
             return Ok(Finished::StoppedWaiting);
         };
         if in_job && let Some(job) = &job {
+            let mut gone_since: Option<Instant> = None;
+            let mut polls = 0u32;
             while active_processes(job) > 0 {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(Finished::StoppedWaiting);
                 }
+                // Checking the registry is cheap, but once a second is plenty.
+                if polls.is_multiple_of(4) {
+                    gone_since = if gone() {
+                        gone_since.or(Some(Instant::now()))
+                    } else {
+                        None
+                    };
+                }
+                if gone_since.is_some_and(|t| t.elapsed() >= GONE_GRACE) {
+                    break;
+                }
+                polls += 1;
                 std::thread::sleep(POLL);
             }
         }
         Ok(Finished::Exited(code))
+    }
+}
+
+/// Uninstall through a launcher (`steam://uninstall/123`). The link is opened the way a
+/// click in Explorer would, as the signed-in user: an elevated steam.exe would not reach
+/// the Steam that is already running and could start a second one that never exits.
+/// Then Wipe waits until the app is gone (the launcher asks first and then deletes),
+/// or until "Stop waiting".
+pub fn hand_to_launcher(
+    url: &str,
+    stop: &AtomicBool,
+    gone: &dyn Fn() -> bool,
+) -> Result<Finished, String> {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    std::process::Command::new(std::path::Path::new(&root).join("explorer.exe"))
+        .arg(url)
+        .spawn()
+        .map_err(|e| format!("Could not open {url}: {e}"))?;
+    let mut polls = 0u32;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(Finished::StoppedWaiting);
+        }
+        if polls.is_multiple_of(4) && gone() {
+            return Ok(Finished::Exited(None));
+        }
+        polls += 1;
+        std::thread::sleep(POLL);
     }
 }
 
@@ -188,7 +241,7 @@ mod tests {
         );
         let stop = AtomicBool::new(false);
         assert_eq!(
-            run_and_wait(&line, &stop).unwrap(),
+            run_and_wait(&line, &stop, &|| false).unwrap(),
             Finished::Exited(Some(3))
         );
         assert!(marker.exists(), "returned before the child finished");
@@ -196,11 +249,32 @@ mod tests {
     }
 
     #[test]
+    fn stops_waiting_for_leftover_processes_once_the_app_is_gone() {
+        // The "uninstaller" exits at once but leaves a process running for a minute,
+        // like a browser it opened. The app is already gone, so Wipe moves on.
+        let line = format!(
+            r#""{c}" /c start "" /b "{c}" /c "ping -n 60 127.0.0.1 >nul" & exit 0"#,
+            c = cmd()
+        );
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        assert_eq!(
+            run_and_wait(&line, &stop, &|| true).unwrap(),
+            Finished::Exited(Some(0))
+        );
+        let waited = started.elapsed();
+        assert!(
+            waited >= GONE_GRACE && waited < GONE_GRACE + Duration::from_secs(5),
+            "{waited:?}"
+        );
+    }
+
+    #[test]
     fn stop_waiting_returns_early() {
         let line = format!(r#""{}" /c ping -n 30 127.0.0.1 >nul"#, cmd());
         let stop = AtomicBool::new(true);
         assert_eq!(
-            run_and_wait(&line, &stop).unwrap(),
+            run_and_wait(&line, &stop, &|| false).unwrap(),
             Finished::StoppedWaiting
         );
     }

@@ -739,13 +739,21 @@ mod tests {
         for _ in 0..5000 {
             found.checked();
         }
-        found.add(FindingKind::Folder, r"C:\Leftover".into(), Tier::Safe, "r".into());
+        found.add(
+            FindingKind::Folder,
+            r"C:\Leftover".into(),
+            Tier::Safe,
+            "r".into(),
+        );
         found.area("Shortcuts");
         let seen = seen.borrow();
         assert!(seen.len() < 100, "{} updates for 5000 ticks", seen.len());
         assert_eq!(seen[0].area, "Registry");
         let last = seen.last().unwrap();
-        assert_eq!((last.area.as_str(), last.checked, last.found), ("Shortcuts", 5000, 1));
+        assert_eq!(
+            (last.area.as_str(), last.checked, last.found),
+            ("Shortcuts", 5000, 1)
+        );
     }
 
     #[test]
