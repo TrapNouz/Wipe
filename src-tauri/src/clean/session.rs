@@ -211,6 +211,20 @@ impl Session {
         let mut session = Self::load(id)?;
         let dir = session.dir();
         let before = session.backup_bytes();
+        // A moved folder is deleted file by file: if that stops part way, what is left
+        // must not look like a whole backup, or Undo would put back a broken app. So it
+        // loses Undo before anything is deleted. A packed backup is one file: it is
+        // either still whole or gone, which the check after the delete handles.
+        let mut moved = false;
+        for item in &mut session.items {
+            if item.backup.as_ref().is_some_and(|b| dir.join(b).is_dir()) {
+                item.backup = None;
+                moved = true;
+            }
+        }
+        if moved {
+            session.save()?;
+        }
         let mut errors = Vec::new();
         for entry in std::fs::read_dir(&dir)
             .map_err(|e| e.to_string())?

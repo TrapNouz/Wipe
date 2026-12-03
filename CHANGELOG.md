@@ -28,7 +28,17 @@ All notable changes to Wipe are listed here. The format follows
   everything first only to delete it, and the History entry stays. Nothing is backed up,
   History lists what was removed, and the setting says it can't be undone.
 - Deleting a backup when asked keeps the History entry (without Undo) instead of
-  removing it.
+  removing it. If part of a moved folder can't be deleted, the entry loses Undo for it
+  rather than offering to put back half a folder.
+- Undo says how many items had no backup and stay removed, and History counts only
+  backed-up items as backed up.
+- A folder reached through a junction to another drive is packed into the backup
+  instead of moved, like any other folder on another drive.
+- History doesn't scan an app for leftovers when it is installed again under the same
+  entry, even if its old uninstall status said otherwise.
+- "Find by name" also refuses part of an installed app's name ("Code" while Visual
+  Studio Code is installed), and an Apps search that only filters hide no longer offers
+  it.
 
 ## [0.3.1] - 2026-12-03
 

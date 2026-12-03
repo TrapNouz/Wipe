@@ -64,6 +64,14 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
     () => (apps.data ? filterAndSort(apps.data, { query: deferredQuery, filters, showSystem, sort }) : []),
     [apps.data, deferredQuery, filters, showSystem, sort],
   );
+  // With no results, is the app installed but hidden by a filter or the system switch?
+  const hiddenMatches = useMemo(
+    () =>
+      apps.data && visible.length === 0 && deferredQuery.trim()
+        ? filterAndSort(apps.data, { query: deferredQuery, filters: new Set(), showSystem: true, sort }).length
+        : 0,
+    [apps.data, visible.length, deferredQuery, sort],
+  );
   const selected = selectedId ? apps.data?.find((a) => a.id === selectedId) : undefined;
   const totalBytes = visible.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0);
 
@@ -167,12 +175,14 @@ export function AppsPage({ preset }: { preset: AppsPreset }) {
               icon={SearchIcon}
               title={deferredQuery ? `No results for “${deferredQuery}”` : "Nothing here"}
               message={
-                deferredQuery
-                  ? "Check the spelling or try another name. If the app is already gone, Wipe can still look for what it left behind."
-                  : config.empty
+                hiddenMatches > 0
+                  ? `${hiddenMatches === 1 ? "An installed app matches" : `${hiddenMatches} installed apps match`}, but the filters${showSystem ? "" : " or the System components switch"} hide ${hiddenMatches === 1 ? "it" : "them"}.`
+                  : deferredQuery
+                    ? "Check the spelling or try another name. If the app is already gone, Wipe can still look for what it left behind."
+                    : config.empty
               }
               action={
-                deferredQuery.trim().length >= 3 ? (
+                hiddenMatches === 0 && deferredQuery.trim().length >= 3 ? (
                   <Button onClick={() => setFinding(deferredQuery.trim())}>
                     <SearchIcon size={14} strokeWidth={2} />
                     Look for {possessive(deferredQuery.trim())} leftovers

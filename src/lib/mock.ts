@@ -289,9 +289,19 @@ export async function mockUndo(id: string): Promise<UndoResult> {
   await sleep(700);
   const s = sessions.find((x) => x.id === id);
   if (!s) throw new Error("This History entry no longer exists");
-  s.items.forEach((i) => (i.restored = i.removed));
+  let restored = 0;
+  let notBackedUp = 0;
+  for (const i of s.items) {
+    if (!i.removed || i.restored) continue;
+    if (i.backup === null) {
+      notBackedUp++;
+      continue;
+    }
+    i.restored = true;
+    restored++;
+  }
   s.undoneAt = Math.floor(Date.now() / 1000);
-  return { session: structuredClone(s), report: { restored: s.items.length, skippedFiles: 0, errors: [] } };
+  return { session: structuredClone(s), report: { restored, skippedFiles: 0, notBackedUp, errors: [] } };
 }
 
 const scans = new Map<string, Finding[]>();

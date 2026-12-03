@@ -594,6 +594,10 @@ mod tests {
         assert!(s.items[0].removed && s.items[0].backup.is_none());
         let files: Vec<_> = std::fs::read_dir(s.dir()).unwrap().flatten().collect();
         assert_eq!(files.len(), 1, "only manifest.json");
+        // Undo says what it could not put back instead of claiming success.
+        let mut never_session = Session::load(&s.id).unwrap();
+        let report = crate::clean::remover::undo(&mut never_session).unwrap();
+        assert_eq!((report.restored, report.not_backed_up), (0, 1));
 
         // With a backup, "Delete backup" frees it and keeps the entry.
         let folder = make("B");
@@ -613,6 +617,35 @@ mod tests {
         let kept = Session::load(&s.id).unwrap();
         assert!(kept.items[0].removed && kept.items[0].backup.is_none());
         assert_eq!(Session::list().len(), 2);
+
+        // A delete that stops part way (a file held open) never leaves a moved folder
+        // that Undo would put back half empty.
+        let folder = make("C");
+        std::fs::write(folder.join("data.bin"), "more").unwrap();
+        let app = portable(&folder);
+        let s = run(
+            &app,
+            std::slice::from_ref(&app),
+            None,
+            &settings(false),
+            &control,
+            &emit,
+        )
+        .unwrap();
+        let moved = s.dir().join(s.items[0].backup.as_ref().unwrap());
+        assert!(moved.is_dir(), "moved, not packed");
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(moved.join("app.exe"))
+                .unwrap()
+        };
+        assert!(Session::discard_backup(&s.id).is_err());
+        drop(held);
+        let kept = Session::load(&s.id).unwrap();
+        assert!(kept.items[0].backup.is_none(), "no Undo from a partial folder");
 
         let _ = std::fs::remove_dir_all(&data);
     }

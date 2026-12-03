@@ -230,12 +230,17 @@ pub fn unpack_to(archive: &Path, target: &Path, is_file: bool) -> Result<Unzippe
     Ok(result)
 }
 
-/// True when `a` and `b` are on the same drive, so a folder can be moved between them
-/// without copying.
+/// True when `a` and `b` are on the same volume, so a folder can be moved between them
+/// without copying. Both paths must exist: they are resolved first, so a junction to
+/// another disk (an AppData moved to D:, say) counts as that disk. A volume mounted in a
+/// folder resolves to its `\\?\Volume{...}` name and so never matches a drive letter.
 pub fn same_drive(a: &Path, b: &Path) -> bool {
-    let drive = |p: &Path| match p.components().next() {
-        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
-        _ => None,
+    let drive = |p: &Path| {
+        let real = std::fs::canonicalize(p).ok()?;
+        match real.components().next() {
+            Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
+            _ => None,
+        }
     };
     drive(a).is_some_and(|d| Some(d) == drive(b))
 }

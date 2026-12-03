@@ -33,14 +33,14 @@ pub async fn scan_leftovers(
         if !scan::can_scan(&session) {
             return Err("Wipe looks for leftovers only after an app is uninstalled".into());
         }
-        if scan::reinstalled(&session) {
+        let installed = detect::detect_all();
+        apps.set_apps(&installed);
+        if scan::reinstalled(&session, &installed) {
             return Err(format!(
                 "{} is installed again. Uninstall it first, then look for leftovers.",
                 session.app_name
             ));
         }
-        let installed = detect::detect_all();
-        apps.set_apps(&installed);
         // Looked for by name: still refuse if an app of that name is installed now.
         if session.uninstaller.status == UninstallStatus::NotInstalled {
             scan::by_name(&session.app_name, session.publisher.as_deref(), &installed)?;

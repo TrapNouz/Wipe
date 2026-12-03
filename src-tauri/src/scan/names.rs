@@ -57,6 +57,21 @@ fn core_words(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// True when `typed` could mean the installed app `installed`: the same name, one the
+/// start of the other (`Chrome` / `Google Chrome` both ways), or a run of its words
+/// (`Code` and `Studio Code` in `Microsoft Visual Studio Code`). Used to refuse a search
+/// by name that would offer an installed app's live files.
+pub fn may_name(typed: &str, installed: &str) -> bool {
+    let t = compact(typed);
+    if t.is_empty() {
+        return false;
+    }
+    let words = core_words(installed);
+    let runs = (0..words.len()).any(|i| (i + 1..=words.len()).any(|j| words[i..j].concat() == t));
+    runs || AppNames::new(typed, None).matches(installed).is_some()
+        || AppNames::new(installed, None).matches(typed).is_some()
+}
+
 /// Folder names too generic to belong to one app, even when an app has that name.
 const GENERIC: &[&str] = &[
     "app",

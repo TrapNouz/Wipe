@@ -122,18 +122,16 @@ pub fn by_name(
 ) -> Result<InstalledApp, String> {
     let name = name.trim();
     let publisher = publisher.map(str::trim).filter(|p| !p.is_empty());
-    let names = AppNames::new(name, publisher);
-    if name.chars().count() < 3 || names.exact.is_empty() {
+    if name.chars().count() < 3 || AppNames::new(name, publisher).exact.is_empty() {
         return Err(format!(
             "\"{name}\" is too short or too common to search for. Type the app's full name."
         ));
     }
-    if let Some(app) = installed
-        .iter()
-        .find(|a| names.matches(&a.name) == Some(Match::Exact))
-    {
+    // Anything an installed app may be called is refused: "Code" would otherwise find
+    // `%APPDATA%\Code`, the live data of Visual Studio Code.
+    if let Some(app) = installed.iter().find(|a| names::may_name(name, &a.name)) {
         return Err(format!(
-            "{} is installed. Uninstall it from Apps; Wipe then looks for its leftovers.",
+            "\"{name}\" matches {}, which is installed. Uninstall it from Apps; Wipe then looks for its leftovers.",
             app.name
         ));
     }
@@ -158,20 +156,43 @@ pub fn by_name(
     })
 }
 
-/// The app came back since this session (reinstalled): its uninstall entries or its
-/// folder exist again. A scan from History would then offer its live files, so Wipe
-/// refuses. Sessions whose outcome was never "gone" are left as they were.
-pub fn reinstalled(session: &Session) -> bool {
+/// The app came back since this session (reinstalled or repaired). The guard exempts
+/// the session's own app id, so a scan would then offer the live app's files: Wipe
+/// refuses. `installed` is every app detected now.
+pub fn reinstalled(session: &Session, installed: &[InstalledApp]) -> bool {
     if session.dry_run {
         return false;
     }
-    match session.uninstaller.status {
+    let status_says = match session.uninstaller.status {
         // Never installed through an entry Wipe knows: `by_name` checks installed apps.
         UninstallStatus::NotInstalled => false,
-        UninstallStatus::Removed => verify::status(session) == UninstallStatus::StillInstalled,
+        // Gone at the time: anything but "gone" now means it came back (also to
+        // another folder under the same key, which reads as EntryLeftBehind).
+        UninstallStatus::Removed => verify::status(session) != UninstallStatus::Removed,
         UninstallStatus::EntryLeftBehind => !verify::folder_is_gone(session),
         _ => false,
-    }
+    };
+    status_says
+        || installed
+            .iter()
+            .filter(|a| a.id == session.app_id)
+            .any(works)
+}
+
+/// An installed app that is really there, not a leftover entry: its folder exists (or
+/// is unknown) and it has a working uninstaller, a Store package or a portable folder.
+/// A leftover entry (folder gone) or one whose uninstaller is missing is not.
+fn works(app: &InstalledApp) -> bool {
+    let folder = app.install_location.as_ref().is_none_or(|p| p.exists());
+    let runnable = match crate::uninstall::command::plan(app) {
+        crate::uninstall::command::Plan::Command(_)
+        | crate::uninstall::command::Plan::Store { .. }
+        | crate::uninstall::command::Plan::Folder(_) => true,
+        crate::uninstall::command::Plan::Missing(_) | crate::uninstall::command::Plan::None => {
+            false
+        }
+    };
+    folder && runnable
 }
 
 /// The last scan of each session, so cleaning acts on ids instead of paths from the UI.
@@ -948,7 +969,8 @@ mod tests {
     }
 
     fn installed(name: &str) -> InstalledApp {
-        let mut app = by_name(name, None, &[]).unwrap();
+        let mut app = by_name("Placeholder", None, &[]).unwrap();
+        app.name = name.into();
         app.id = format!("reg:test:{name}");
         app
     }
@@ -963,6 +985,14 @@ mod tests {
         // An installed app of that name, written differently, is refused.
         let err = by_name("ardia", None, &[installed("Ardia")]).unwrap_err();
         assert!(err.contains("is installed"), "{err}");
+        // So is part of an installed app's name, which would find its live data.
+        let vscode = [installed("Microsoft Visual Studio Code")];
+        assert!(by_name("Code", None, &vscode).is_err());
+        assert!(by_name("Studio Code", None, &vscode).is_err());
+        assert!(by_name("Chrome", None, &[installed("Google Chrome")]).is_err());
+        assert!(by_name("Google Chrome Beta", None, &[installed("Google Chrome")]).is_err());
+        // A name that only appears inside another word is fine.
+        assert!(by_name("Ardia", None, &[installed("Cardiac Monitor")]).is_ok());
         // Names too short or common to search for.
         assert!(by_name("ab", None, &[]).is_err());
         assert!(by_name("   ", None, &[]).is_err());
@@ -976,22 +1006,42 @@ mod tests {
         // A portable app is its folder: there again means installed again.
         let mut s = session("Tool", None, Some(dir.clone()));
         s.source = AppSource::Portable;
-        assert!(reinstalled(&s));
+        assert!(reinstalled(&s, &[]));
         s.dry_run = true;
-        assert!(!reinstalled(&s), "a dry run never removed it");
+        assert!(!reinstalled(&s, &[]), "a dry run never removed it");
         s.dry_run = false;
         // An entry left behind with its folder back: reinstalled.
         s.source = AppSource::Desktop;
         s.uninstaller.status = UninstallStatus::EntryLeftBehind;
-        assert!(reinstalled(&s));
+        assert!(reinstalled(&s, &[]));
+
+        // Same entry (same id) installed and working again, whatever the old status.
+        let notepad = format!(r"{}\System32\notepad.exe", std::env::var("SystemRoot").unwrap());
+        let mut again = installed("Tool");
+        again.id = s.app_id.clone();
+        again.install_location = Some(dir.clone());
+        again.uninstall_string = Some(format!("\"{notepad}\" /uninstall"));
+        s.uninstaller.status = UninstallStatus::UninstallerMissing;
+        assert!(reinstalled(&s, std::slice::from_ref(&again)));
+        // Still the broken entry (its uninstaller missing): not reinstalled.
+        let mut broken = again.clone();
+        broken.uninstall_string = Some(r#""C:\Nope\wipe-test\unins000.exe""#.into());
+        assert!(!reinstalled(&s, std::slice::from_ref(&broken)));
+        // Another app's id never counts.
+        let mut other = again.clone();
+        other.id = "reg:test:other".into();
+        assert!(!reinstalled(&s, std::slice::from_ref(&other)));
+
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(!reinstalled(&s));
+        // A leftover entry whose folder is gone is not an install.
+        s.uninstaller.status = UninstallStatus::EntryLeftBehind;
+        assert!(!reinstalled(&s, std::slice::from_ref(&again)));
         s.source = AppSource::Portable;
         s.uninstaller.status = UninstallStatus::Removed;
-        assert!(!reinstalled(&s));
+        assert!(!reinstalled(&s, &[]));
         // A desktop app with no entries left is gone.
         s.source = AppSource::Desktop;
-        assert!(!reinstalled(&s));
+        assert!(!reinstalled(&s, &[]));
     }
 
     #[test]

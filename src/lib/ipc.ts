@@ -111,7 +111,8 @@ export interface HistoryEntry extends Session {
 
 export interface UndoResult {
   session: Session;
-  report: { restored: number; skippedFiles: number; errors: string[] };
+  /** `notBackedUp`: removed items without a backup, which stay removed. */
+  report: { restored: number; skippedFiles: number; notBackedUp: number; errors: string[] };
 }
 
 /** Mirrors `scan::Tier`: how sure Wipe is that a leftover belonged to the app. */

@@ -322,6 +322,8 @@ pub struct UndoReport {
     pub restored: usize,
     /// Files left alone because something already exists at the original place.
     pub skipped_files: usize,
+    /// Removed items that had no backup (backups off, or deleted later): they stay removed.
+    pub not_backed_up: usize,
     pub errors: Vec<String>,
 }
 
@@ -337,6 +339,9 @@ pub fn undo(session: &mut Session) -> Result<UndoReport, String> {
             continue;
         }
         let Some(rel) = &item.backup else {
+            if item.removed {
+                report.not_backed_up += 1;
+            }
             continue;
         };
         let backup = dir.join(rel);

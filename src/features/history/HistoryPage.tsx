@@ -153,7 +153,8 @@ function HistoryRow({
 }) {
   const b = badge(entry);
   const removed = entry.items.filter((i) => i.removed).length;
-  const backedUp = entry.items.some((i) => i.removed && i.backup !== null);
+  const backedUp = entry.items.filter((i) => i.removed && i.backup !== null).length;
+  const unbacked = removed - backedUp;
   const when = new Date(entry.startedAt * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
   return (
@@ -173,8 +174,9 @@ function HistoryRow({
             <>
               <span className="text-label-3">·</span>
               <span>
-                {backedUp
-                  ? `${pluralize(removed, "item")} backed up (${formatBytes(entry.backupBytes)})`
+                {backedUp > 0
+                  ? `${pluralize(backedUp, "item")} backed up (${formatBytes(entry.backupBytes)})` +
+                    (unbacked > 0 ? ` · ${unbacked} without backup` : "")
                   : `${pluralize(removed, "item")} removed · no backup`}
               </span>
             </>
@@ -234,7 +236,10 @@ function UndoSheet({ entry, onClose }: { entry: HistoryEntry; onClose: () => voi
     mutationFn: () => ipc.historyUndo(entry.id),
     onSettled: () => void client.invalidateQueries({ queryKey: historyKey }),
   });
-  const count = entry.items.filter((i) => i.removed && !i.restored).length;
+  const pending = entry.items.filter((i) => i.removed && !i.restored);
+  const count = pending.filter((i) => i.backup !== null).length;
+  const unbacked = pending.length - count;
+  const stays = (n: number) => (n ? ` ${pluralize(n, "item")} had no backup and ${n === 1 ? "stays" : "stay"} removed.` : "");
   const done: UndoResult | undefined = undo.data;
   const errors = done?.report.errors ?? (undo.error ? [String(undo.error)] : []);
 
@@ -266,8 +271,10 @@ function UndoSheet({ entry, onClose }: { entry: HistoryEntry; onClose: () => voi
             ? `${pluralize(done.report.restored, "item")} put back.` +
               (done.report.skippedFiles
                 ? ` ${pluralize(done.report.skippedFiles, "file")} already existed and were kept.`
-                : "")
-            : `Wipe puts back the ${pluralize(count, "item")} it removed. This does not reinstall the app itself.`}
+                : "") +
+              stays(done.report.notBackedUp)
+            : `Wipe puts back the ${pluralize(count, "item")} it backed up. This does not reinstall the app itself.` +
+              stays(unbacked)}
         </p>
         {errors.map((e) => (
           <p key={e} className="mt-2 w-full rounded-[10px] bg-fill px-3 py-2 text-left text-[12px] text-danger select-text">

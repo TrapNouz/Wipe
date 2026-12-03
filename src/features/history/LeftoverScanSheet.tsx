@@ -41,8 +41,11 @@ export function LeftoverScanSheet({
   onClose: () => void;
 }) {
   const client = useQueryClient();
+  // Once a cleanup was tried, the entry may hold removed items (and their backups) even
+  // if the call failed part way: it is kept.
+  const cleanAttempted = useRef(false);
   const onClose = () => {
-    if (discardIfUnused && !report) {
+    if (discardIfUnused && !cleanAttempted.current) {
       void Promise.allSettled(targets.map((t) => ipc.historyDelete(t.id))).then(
         () => void client.invalidateQueries({ queryKey: ["history"] }),
       );
@@ -58,6 +61,8 @@ export function LeftoverScanSheet({
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [owned, setOwned] = useState<Map<string, Owned>>(new Map());
   const [skipped, setSkipped] = useState<{ appName: string; reason: string }[]>([]);
+  /** Apps actually scanned: Stop leaves the rest out. */
+  const [scanned, setScanned] = useState(0);
   const [deep, setDeep] = useState<boolean | null>(null);
   const [report, setReport] = useState<CleanReport | null>(null);
   const [cleanError, setCleanError] = useState<string | null>(null);
@@ -71,12 +76,14 @@ export function LeftoverScanSheet({
     const found = new Map<string, Owned>();
     const seen = new Set<string>();
     const notes: { appName: string; reason: string }[] = [];
+    let checked = 0;
     for (const [i, entry] of targets.entries()) {
       if (stop.current) break;
       setCurrent(i);
       setProgress(null);
       try {
         const findings = await ipc.scanLeftovers(entry.id, deepScan, setProgress);
+        checked++;
         for (const f of findings) {
           // The same item can turn up for two apps of one publisher: list it once.
           const key = `${f.kind}|${f.target.toLowerCase()}|${f.label ?? ""}`;
@@ -95,6 +102,7 @@ export function LeftoverScanSheet({
     }
     setOwned(found);
     setSkipped(notes);
+    setScanned(checked);
     setStage(found.size ? "review" : "nothing");
   };
 
@@ -107,6 +115,7 @@ export function LeftoverScanSheet({
   }, [settings]);
 
   const clean = async (ids: string[], confirmed: string[]) => {
+    cleanAttempted.current = true;
     setStage("cleaning");
     setCleanError(null);
     const confirmedSet = new Set(confirmed);
@@ -234,7 +243,10 @@ export function LeftoverScanSheet({
                 <h2 className="mt-4 text-[17px] font-bold tracking-[-0.02em]">Nothing left behind</h2>
                 <p className="mt-1.5 text-[13px] leading-relaxed text-label-2">
                   {many
-                    ? `Wipe checked ${pluralize(targets.length - skipped.length, "app")} and found nothing they left behind.`
+                    ? `Wipe checked ${pluralize(scanned, "app")} and found nothing they left behind.` +
+                      (scanned + skipped.length < targets.length
+                        ? ` It stopped before the other ${pluralize(targets.length - scanned - skipped.length, "app")}.`
+                        : "")
                     : skipped.length
                       ? "Wipe couldn't look this time."
                       : `Wipe found nothing ${target.appName} left behind.`}
@@ -244,7 +256,7 @@ export function LeftoverScanSheet({
                 <Skipped items={skipped} />
               </div>
               <div className="mt-6 flex gap-2.5">
-                {!deep && skipped.length < targets.length && (
+                {!deep && scanned > 0 && (
                   <Button wide onClick={() => void scan(true)}>
                     Scan deeper
                   </Button>
