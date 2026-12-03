@@ -125,7 +125,8 @@ installs any update.
 
 ### One-time setup: the update signing key
 
-1. Generate the key pair on your own machine. Choose a strong password when asked:
+1. Generate the key pair on your own machine, from the project folder (that's where `npx`
+   finds the Tauri CLI). Choose a strong password when asked:
 
    ```powershell
    npx tauri signer generate -w "$env:USERPROFILE\.tauri\wipe.key"

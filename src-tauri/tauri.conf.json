@@ -46,7 +46,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMxNzVCREY2Qjg5RjE0OUYKUldTZkZKKzQ5cjExd1plaVduUWV6ZVBhTk5CWDJ4MzdZZlRTUXRpcWF2dEovTEh1TzAwMVM5MlQK",
       "endpoints": ["https://github.com/TrapNouz/Wipe/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": {
