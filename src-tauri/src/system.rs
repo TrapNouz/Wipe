@@ -27,6 +27,9 @@ pub struct SystemInfo {
     is_elevated: bool,
     os_build: u32,
     backdrop: BackdropKind,
+    /// False when this build has no updater public key, so it cannot verify (and so
+    /// never installs) an update.
+    updates_configured: bool,
 }
 
 #[tauri::command]
@@ -36,7 +39,21 @@ pub fn system_info(app: AppHandle, backdrop: State<'_, Backdrop>) -> SystemInfo 
         is_elevated: is_elevated(),
         os_build: os_build().unwrap_or(0),
         backdrop: backdrop.0,
+        updates_configured: updater_pubkey(&app).is_some(),
     }
+}
+
+/// The updater's public key from `tauri.conf.json`, if one is set.
+fn updater_pubkey(app: &AppHandle) -> Option<String> {
+    app.config()
+        .plugins
+        .0
+        .get("updater")?
+        .get("pubkey")?
+        .as_str()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(String::from)
 }
 
 /// Which native backdrop suits this Windows build. Mica on Windows 11; plain blur on

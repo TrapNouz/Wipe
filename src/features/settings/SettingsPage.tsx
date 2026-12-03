@@ -6,6 +6,8 @@ import { spring } from "../../lib/motion";
 import { PageHeader } from "../../components/PageHeader";
 import { Switch } from "../../components/ui/Switch";
 import { useSettings } from "../../lib/settings";
+import { useUpdates } from "../../lib/updater";
+import { Button } from "../../components/ui/Button";
 
 const backdropLabel = { mica: "Mica", blur: "Blur", none: "None" } as const;
 
@@ -33,6 +35,16 @@ export function SettingsPage() {
             onChange={(v) => update({ dryRun: v })}
             disabled={!settings}
           />
+        </Group>
+        <Group title="Updates">
+          <ToggleRow
+            label="Check for updates automatically"
+            detail="Looks for a new version of Wipe on GitHub when it starts. Nothing installs without your click."
+            checked={settings?.checkForUpdates ?? true}
+            onChange={(v) => update({ checkForUpdates: v })}
+            disabled={!settings}
+          />
+          <CheckNowRow configured={inTauri ? d?.updatesConfigured : import.meta.env.DEV} />
         </Group>
         {error && <p className="px-1 text-[12px] text-danger">{String(error)}</p>}
         <Group title="About">
@@ -91,6 +103,55 @@ function ToggleRow({
         <div className="mt-0.5 text-[12px] text-label-2">{detail}</div>
       </div>
       <Switch checked={checked} onChange={disabled ? () => {} : onChange} label="" ariaLabel={label} />
+    </div>
+  );
+}
+
+function CheckNowRow({ configured }: { configured: boolean | undefined }) {
+  const { status, check, openSheet } = useUpdates();
+  if (configured === false) {
+    return (
+      <div className="px-4 py-3 text-[12px] text-label-2">
+        This build of Wipe has no update signing key, so it can't verify updates and never installs any.
+      </div>
+    );
+  }
+  const text = (() => {
+    switch (status.state) {
+      case "checking":
+        return "Checking…";
+      case "upToDate":
+        return "Wipe is up to date";
+      case "available":
+      case "downloading":
+      case "installing":
+        return `Wipe ${status.update.version} is available`;
+      case "error":
+        return status.update ? `Wipe ${status.update.version} was not installed` : "Couldn't check for updates";
+      default:
+        return "Not checked yet";
+    }
+  })();
+  const hasUpdate = ["available", "downloading", "installing"].includes(status.state);
+  return (
+    <div className="flex items-center justify-between gap-6 px-4 py-3">
+      <div className="min-w-0">
+        <div className="text-[13px]">{text}</div>
+        {status.state === "error" && (
+          <div className="mt-0.5 truncate text-[12px] text-danger select-text" title={status.message}>
+            {status.message}
+          </div>
+        )}
+      </div>
+      {hasUpdate ? (
+        <Button variant="primary" onClick={openSheet}>
+          View update
+        </Button>
+      ) : (
+        <Button onClick={() => void check()} disabled={status.state === "checking" || configured === undefined}>
+          Check now
+        </Button>
+      )}
     </div>
   );
 }

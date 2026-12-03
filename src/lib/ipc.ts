@@ -8,6 +8,8 @@ export interface SystemInfo {
   isElevated: boolean;
   osBuild: number;
   backdrop: "mica" | "blur" | "none";
+  /** False when this build has no updater public key: it never installs updates. */
+  updatesConfigured: boolean;
 }
 
 export type AppSource = "desktop" | "store" | "portable";
@@ -138,6 +140,7 @@ export interface CleanReport {
 export interface Settings {
   createRestorePoint: boolean;
   dryRun: boolean;
+  checkForUpdates: boolean;
 }
 
 /** In `npm run dev` outside Tauri, serve sample data so the UI can be checked in a browser. */

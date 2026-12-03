@@ -15,6 +15,9 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
+        // Updates are installed only when their signature matches the public key in
+        // tauri.conf.json; the plugin refuses anything unsigned or signed by another key.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(apps::state::AppsState::default())
         .manage(settings::SettingsState::load())
         .manage(uninstall::UninstallControl::default())

@@ -1,0 +1,100 @@
+name: Release
+
+# Runs when a version tag such as v0.2.0 is pushed. Builds the signed NSIS installer and
+# the updater files, and puts them in a DRAFT GitHub release. Nothing reaches users until
+# the draft is reviewed and published by hand (the updater only sees published releases).
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and draft the release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      # The tag, package.json, package-lock.json and Cargo.toml must agree, or the
+      # updater would compare the wrong versions.
+      - name: Check the version matches the tag
+        shell: bash
+        run: node scripts/version.mjs check "${GITHUB_REF_NAME}"
+
+      # Without the public key the app could not verify updates, so it would never
+      # install one. Without the private key the build could not sign them.
+      - name: Check update signing is set up
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          pubkey=$(node -e "console.log(require('./src-tauri/tauri.conf.json').plugins.updater.pubkey.trim())")
+          if [ -z "$pubkey" ]; then
+            echo "::error::plugins.updater.pubkey in src-tauri/tauri.conf.json is empty. See README > Releasing."
+            exit 1
+          fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is not set. See README > Releasing."
+            exit 1
+          fi
+
+      - name: Release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          {
+            echo "RELEASE_NOTES<<WIPE_NOTES_EOF"
+            node scripts/release-notes.mjs "${GITHUB_REF_NAME}"
+            echo "WIPE_NOTES_EOF"
+          } >> "$GITHUB_ENV"
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      # Builds the installer, signs the updater bundle with the private key, and uploads
+      # both with latest.json (what installed copies of Wipe read to find updates).
+      - name: Build and upload to a draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Wipe ${{ github.ref_name }}
+          releaseBody: ${{ env.RELEASE_NOTES }}
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true

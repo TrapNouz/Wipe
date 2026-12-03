@@ -7,9 +7,9 @@ uninstaller, then scans the registry and the disk for leftovers. You review ever
 found, grouped and labelled by confidence, and Wipe removes only what you check. Every
 uninstall is backed up and can be undone from the History screen.
 
-> **Status:** early development. Stages 1 to 4 of 6 (scaffold, CI, app detection, the
-> apps list, uninstalling, History and the leftover scanner) are done. Auto-update is
-> still being built. See [CHANGELOG.md](CHANGELOG.md).
+> **Status:** early development. Stages 1 to 5 of 6 (scaffold, CI, app detection, the
+> apps list, uninstalling, History, the leftover scanner, auto-update and the release
+> pipeline) are done. No release has been published yet. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -107,13 +107,81 @@ src-tauri/          Rust backend
   src/              Commands and system logic
   manifests/        Windows app manifests (admin for release, normal for debug)
   capabilities/     Tauri permissions for the window
+scripts/            Release helpers: version sync, release notes from the changelog
 .github/workflows/  CI and release pipelines
 ```
 
 ## Releasing
 
-The release process (updater signing keys, GitHub secrets, version bumps and tags) will be
-documented here when the release pipeline lands in stage 5.
+Releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
+when a `v*` tag is pushed. It checks the version, runs lint, build, Clippy and tests,
+builds the NSIS installer, signs the update, and uploads everything (with `latest.json`,
+which installed copies of Wipe read to find updates) to a **draft** release. Nothing
+reaches users until you publish the draft.
+
+Wipe installs an update only when its signature matches the public key built into the
+app. Unsigned or tampered updates are refused, and a build without a public key never
+installs any update.
+
+### One-time setup: the update signing key
+
+1. Generate the key pair on your own machine. Choose a strong password when asked:
+
+   ```powershell
+   npx tauri signer generate -w "$env:USERPROFILE\.tauri\wipe.key"
+   ```
+
+   This writes the private key to `wipe.key` and the public key to `wipe.key.pub`. Keep
+   both outside the repo. `.gitignore` also ignores `*.key` and `.tauri/` in case one
+   lands here by mistake. **Never commit the private key.**
+
+2. Back up the private key file and its password somewhere safe, such as a password
+   manager.
+
+   > [!WARNING]
+   > **If you lose the private key or its password, installed copies of Wipe can no
+   > longer update.** Every future update must be signed with this same key. A new key
+   > means every user has to download and install Wipe again by hand.
+
+3. In the GitHub repo, go to **Settings > Secrets and variables > Actions** and add two
+   repository secrets:
+   - `TAURI_SIGNING_PRIVATE_KEY`: the full contents of `wipe.key`.
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password.
+
+4. Paste the contents of `wipe.key.pub` (the public key, safe to share) into
+   `plugins.updater.pubkey` in [`src-tauri/tauri.conf.json`](src-tauri/tauri.conf.json)
+   and commit it. The release workflow fails while this is empty.
+
+### Each release
+
+1. Set the version everywhere at once (package.json, package-lock.json, Cargo.toml;
+   `tauri.conf.json` reads package.json):
+
+   ```powershell
+   npm run version:set -- 0.2.0
+   ```
+
+2. In [CHANGELOG.md](CHANGELOG.md), rename `## [Unreleased]` to `## [0.2.0] - <date>` and
+   add a new empty `## [Unreleased]` above it. That section becomes the release notes
+   shown on GitHub and in Wipe's update sheet.
+
+3. Run the checks (`npm run lint`, `npm run build`, then `cargo clippy` and `cargo test` in
+   `src-tauri`), commit, then tag and push:
+
+   ```powershell
+   git tag v0.2.0
+   ```
+
+   ```powershell
+   git push origin main v0.2.0
+   ```
+
+4. When the workflow finishes, open the draft under **Releases**, check the installer
+   and notes, and click **Publish**. Installed copies of Wipe see the update from then on
+   (automatically a few seconds after start, if that setting is on, or from
+   **Settings > Updates > Check now**).
+
+Version numbers only go up: Wipe refuses to "update" to an older or equal version.
 
 ## License
 

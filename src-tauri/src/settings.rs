@@ -14,6 +14,8 @@ pub struct Settings {
     pub create_restore_point: bool,
     /// Go through every step but change nothing: no uninstaller, no deletions.
     pub dry_run: bool,
+    /// Look for a new version of Wipe at startup.
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -21,6 +23,7 @@ impl Default for Settings {
         Self {
             create_restore_point: true,
             dry_run: false,
+            check_for_updates: true,
         }
     }
 }

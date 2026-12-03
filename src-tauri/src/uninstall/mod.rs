@@ -319,6 +319,7 @@ mod tests {
         Settings {
             create_restore_point: false,
             dry_run,
+            check_for_updates: false,
         }
     }
 
