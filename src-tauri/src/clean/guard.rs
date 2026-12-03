@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::regkey::KeyPath;
-use super::{firewall, regvalue, service, tasks};
+use super::{eventlog, firewall, regvalue, service, tasks};
 use crate::apps::model::InstalledApp;
 use crate::scan::names::{self, AppNames};
 use crate::{appdata, paths};
@@ -307,6 +307,50 @@ impl Guard {
         Ok(())
     }
 
+    /// Under `HKLM\SYSTEM`, only one event log source of an app may go: its message files
+    /// must be outside Windows and not in another installed app's folder.
+    fn check_event_source(&self, key: &str, segs: &[String]) -> Result<(), String> {
+        let Some((log, source)) = eventlog::parse(segs) else {
+            return Err("HKLM\\SYSTEM is never touched".into());
+        };
+        if eventlog::has_subkeys(key) {
+            return Err("Only a plain event log source can be removed".into());
+        }
+        self.check_event_files(log, source, &eventlog::message_files(key))
+    }
+
+    /// The part of [`Self::check_event_source`] that reads no registry.
+    fn check_event_files(&self, log: &str, source: &str, files: &[PathBuf]) -> Result<(), String> {
+        if source.eq_ignore_ascii_case(log) || names::is_system_name(&names::compact(source)) {
+            return Err("Windows' own event log sources are never removed".into());
+        }
+        if files.is_empty() {
+            return Err("Wipe cannot tell which program this event log source belongs to".into());
+        }
+        let windows_program = |f: &PathBuf| {
+            !f.is_absolute()
+                || service::in_windows(f)
+                || f.components().any(|c| {
+                    names::is_system_name(&names::compact(&c.as_os_str().to_string_lossy()))
+                })
+        };
+        if files.iter().any(windows_program) {
+            return Err("Event log sources of Windows programs are never removed".into());
+        }
+        if let Some(owner) = files
+            .iter()
+            .find_map(|f| self.mentions_other(&f.to_string_lossy()))
+        {
+            return Err(format!("{owner} uses this event log source"));
+        }
+        if let Some(owner) = self.named_after_other(source) {
+            return Err(format!(
+                "{owner} is still installed and may use this event log source"
+            ));
+        }
+        Ok(())
+    }
+
     fn check_key(&self, raw: &str) -> Result<(), String> {
         let key = KeyPath::parse(raw)
             .ok_or_else(|| "Only HKLM and HKCU keys can be removed".to_string())?;
@@ -317,7 +361,7 @@ impl Guard {
         match segs.first().map(String::as_str) {
             Some("software") => {}
             Some("system") if key.hive == "HKLM" => {
-                return Err("HKLM\\SYSTEM is never touched".into());
+                return self.check_event_source(&key.display(), &segs);
             }
             _ => return Err("Only keys under SOFTWARE can be removed".into()),
         }
@@ -671,6 +715,73 @@ mod tests {
             g.check(&Target::FirewallRule("WipeGuardMissing".into()), false)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn allows_only_an_apps_own_event_log_source() {
+        let g = guard();
+        let files = |p: &str| vec![PathBuf::from(p)];
+        let windows = format!(r"{}\System32\wer.dll", std::env::var("SystemRoot").unwrap());
+        assert!(
+            g.check_event_files("application", "target", &files(r"C:\Apps\Target\msg.dll"))
+                .is_ok()
+        );
+        for (log, source, file) in [
+            ("application", "application", r"C:\Apps\Target\msg.dll"),
+            (
+                "application",
+                "microsoft-windows-foo",
+                r"C:\Apps\Target\msg.dll",
+            ),
+            ("application", "target", windows.as_str()),
+            ("application", "target", r"C:\Apps\Other\msg.dll"),
+            ("application", "other", r"C:\Apps\Target\msg.dll"),
+            (
+                "system",
+                "windefend",
+                r"C:\Program Files\Windows Defender\MpEvMsg.dll",
+            ),
+            (
+                "application",
+                "wmpnetworksvc",
+                r"C:\Program Files\Windows Media Player\wmpnetwk.exe",
+            ),
+            (
+                "application",
+                "edgeupdate",
+                r"C:\Program Files (x86)\Microsoft\EdgeUpdate\u.dll",
+            ),
+            ("system", "sercx", r"\SystemRoot\system32\drivers\SerCx.sys"),
+        ] {
+            assert!(
+                g.check_event_files(log, source, &files(file)).is_err(),
+                "{source} {file}"
+            );
+        }
+        assert!(g.check_event_files("application", "target", &[]).is_err());
+        // Only one source key, never a log or anything else under SYSTEM.
+        for k in [
+            r"HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\Application",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\Target\Sub",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\Target",
+        ] {
+            assert!(g.check(&key(k), false).is_err(), "{k}");
+        }
+        // Every source on this PC whose files are in Windows or a Microsoft folder is
+        // refused. (Any other one is allowed here only because this test guard knows
+        // just three made-up apps.)
+        for s in eventlog::all() {
+            let windows = eventlog::message_files(&s.key).iter().any(|f| {
+                let lower = f.to_string_lossy().to_lowercase();
+                service::in_windows(f)
+                    || lower.contains(r"\microsoft")
+                    || lower.contains(r"\windows")
+            });
+            if windows {
+                assert!(g.check(&key(&s.key), false).is_err(), "{}", s.key);
+            }
+        }
     }
 
     #[test]

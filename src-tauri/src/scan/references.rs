@@ -16,7 +16,7 @@ use super::names::{AppNames, Match};
 use super::{FindingKind, Found, Labels, Tier};
 use crate::clean::guard::refers_to;
 use crate::clean::session::Session;
-use crate::clean::{firewall, regvalue, service, tasks};
+use crate::clean::{eventlog, firewall, regvalue, service, tasks};
 use crate::paths;
 
 /// The removed app's folders, as compared with paths in the registry.
@@ -133,6 +133,7 @@ pub(super) fn scan(
         com(refs, l, found);
         file_types(refs, l, found);
         firewall_rules(refs, l, found);
+        event_logs(refs, l, found);
     }
     installer(session, refs, l, found, deep);
     services(refs, names, l, found);
@@ -744,6 +745,28 @@ fn scheduled_tasks(refs: &Refs, names: &AppNames, l: &Labels, found: &mut Found)
                 task.name().to_string(),
                 Tier::Likely,
                 format!("Scheduled task named after {} whose program is gone", l.app),
+            );
+        }
+    }
+}
+
+/// Event log sources whose message files are in the app's folders.
+fn event_logs(refs: &Refs, l: &Labels, found: &mut Found) {
+    found.area("Event logs");
+    for source in eventlog::all() {
+        found.checked();
+        if eventlog::message_files(&source.key)
+            .iter()
+            .any(|f| refs.hit_path(f))
+        {
+            found.add(
+                FindingKind::RegistryKey,
+                source.key,
+                Tier::Safe,
+                format!(
+                    "Lets Windows show {} messages in the {} event log",
+                    l.app_of, source.log
+                ),
             );
         }
     }

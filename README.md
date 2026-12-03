@@ -21,10 +21,10 @@ uninstall is backed up and can be undone from the History screen.
   Menu and Desktop shortcuts. It also follows every place Windows records a path into
   the app's folders: startup entries, App Paths, SharedDLLs, MuiCache, compatibility
   settings, COM classes, ProgIDs and type libraries, file types and "Open with" lists,
-  Windows Installer records, services, scheduled tasks and firewall rules. A **Deep
-  scan** (in Settings, or "Scan deeper" on the review screen) also searches every value
-  under `SOFTWARE`, keys and folders one level down, and orphaned Windows Installer file
-  records; what only it finds is Likely or Risky.
+  Windows Installer records, services, scheduled tasks, firewall rules and event log
+  sources. A **Deep scan** (in Settings, or "Scan deeper" on the review screen) also
+  searches every value under `SOFTWARE`, keys and folders one level down, and orphaned
+  Windows Installer file records; what only it finds is Likely or Risky.
 - **Gets past locked keys:** when Wipe runs as administrator and a registry key refuses
   even that, Wipe backs it up, takes ownership of it and removes it. Only keys the
   safety rules allow are unlocked.

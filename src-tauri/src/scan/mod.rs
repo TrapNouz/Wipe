@@ -1242,10 +1242,16 @@ mod tests {
     #[test]
     #[ignore = "slow, reads the whole registry; run with --ignored --nocapture"]
     fn probe_installed_apps() {
+        // WIPE_PROBE=<part of a name> probes the matching apps instead of the first 8.
+        let only = std::env::var("WIPE_PROBE").ok().map(|s| s.to_lowercase());
         let apps = crate::apps::detect::detect_all();
         let picks: Vec<&InstalledApp> = apps
             .iter()
             .filter(|a| a.source == AppSource::Desktop && a.install_location.is_some())
+            .filter(|a| {
+                only.as_ref()
+                    .is_none_or(|o| a.name.to_lowercase().contains(o))
+            })
             .take(8)
             .collect();
         for app in picks {

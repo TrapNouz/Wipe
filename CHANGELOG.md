@@ -6,6 +6,14 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The leftover scan finds the app's event log sources
+  (`HKLM\SYSTEM\CurrentControlSet\Services\EventLog\<log>\<source>`) whose message
+  files are in its folders, as advanced uninstallers do. Only that one source key is
+  removed; sources of Windows and Microsoft programs, logs and the rest of
+  `HKLM\SYSTEM` are never touched.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

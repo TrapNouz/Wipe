@@ -378,6 +378,15 @@ export async function mockScan(
       userData: false,
     },
     {
+      kind: "registryKey",
+      target: `HKLM\\SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\${app}`,
+      label: null,
+      tier: "safe",
+      reason: `Lets Windows show ${possessive(app)} messages in the Application event log`,
+      sizeBytes: 0,
+      userData: false,
+    },
+    {
       kind: "firewallRule",
       target: "{5C3E1A2B-7F44-4D8E-9A61-0B2C3D4E5F60}",
       label: app,
