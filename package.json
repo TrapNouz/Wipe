@@ -1,7 +1,7 @@
 {
   "name": "wipe",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Uninstall Windows apps and remove every trace they leave behind.",
   "license": "MIT",
   "type": "module",

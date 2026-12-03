@@ -6,6 +6,8 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 
 - Delete History: each entry has a delete button, and "Delete all" clears every entry
