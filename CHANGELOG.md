@@ -6,6 +6,8 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
 ### Added
 
 - The cleanup summary lists what was removed (biggest first): each folder, shortcut and
