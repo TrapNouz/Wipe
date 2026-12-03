@@ -18,7 +18,7 @@ use crate::apps::model::{AppSource, InstalledApp};
 use crate::apps::size::dir_size;
 use crate::clean::guard::{self, Guard, Target};
 use crate::clean::regkey::KeyPath;
-use crate::clean::remover::Remover;
+use crate::clean::remover::{self, Remover};
 use crate::clean::session::{Session, UninstallStatus};
 use crate::uninstall::verify;
 use crate::{paths, time};
@@ -54,6 +54,8 @@ pub struct Finding {
     pub size_bytes: u64,
     /// Inside the user's own folders: always Risky, removed only after confirmation.
     pub user_data: bool,
+    /// Wipe runs without administrator rights and Windows would refuse to remove this.
+    pub needs_admin: bool,
 }
 
 impl Finding {
@@ -195,6 +197,7 @@ impl Found {
                 reason,
                 size_bytes: 0,
                 user_data: false,
+                needs_admin: false,
             },
         );
     }
@@ -278,6 +281,7 @@ fn finish(found: Found, apps: &[InstalledApp], app_id: &str) -> Vec<Finding> {
         .into_values()
         .filter(|f| guard.check(&f.to_target(), true).is_ok())
         .map(|mut f| {
+            f.needs_admin = remover::needs_admin(&f.to_target());
             let path = Path::new(&f.target);
             match f.kind {
                 FindingKind::Folder => {

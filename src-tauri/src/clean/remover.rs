@@ -14,6 +14,42 @@ use super::regkey::KeyPath;
 use super::session::{Item, ItemKind, Session};
 use crate::time;
 
+/// Why an item is left alone when Wipe runs without administrator rights. The UI looks
+/// for "administrator rights" to explain it.
+pub const NEEDS_ADMIN: &str = "Needs administrator rights. Run Wipe as administrator to remove it";
+
+/// Windows' "access is denied" error.
+const ERROR_ACCESS_DENIED: i32 = 5;
+
+/// True when Wipe runs without administrator rights and Windows would refuse to delete
+/// `target` (an `HKLM` key, a folder in Program Files, an all-users shortcut...).
+/// Checked before anything is backed up, so nothing is left half done.
+pub fn needs_admin(target: &Target) -> bool {
+    if crate::system::is_elevated() {
+        return false;
+    }
+    match target {
+        Target::RegistryKey(raw) => KeyPath::parse(raw).is_some_and(|k| k.delete_denied()),
+        Target::Path(path) => delete_denied(path),
+    }
+}
+
+/// Ask Windows for delete access to `path` without deleting it. Missing paths and
+/// sharing errors are not "denied" (the in-use check reports those).
+fn delete_denied(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .share_mode(FILE_SHARE_ALL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .is_err_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED))
+}
+
 pub struct Remover<'a> {
     session: &'a mut Session,
     guard: &'a Guard,
@@ -46,6 +82,10 @@ impl<'a> Remover<'a> {
             let reason = format!("In use by a running program ({})", file.display());
             audit(&id, "skipped", &shown, Err(&reason))?;
             return Err(reason);
+        }
+        if needs_admin(target) {
+            audit(&id, "skipped", &shown, Err(NEEDS_ADMIN))?;
+            return Err(NEEDS_ADMIN.into());
         }
 
         let n = self.session.items.len() + 1;
@@ -139,9 +179,24 @@ fn delete(target: &Target) -> Result<(), String> {
             } else {
                 std::fs::remove_file(path)
             };
-            res.map_err(|e| format!("Could not delete {}: {e}", path.display()))
+            res.map_err(|e| {
+                if e.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
+                    format!("Windows refused to delete part of {}: access is denied", path.display())
+                } else {
+                    format!("Could not delete {}: {e}", path.display())
+                }
+            })
         }
     }
+}
+
+/// Whether putting `item` back failed for lack of administrator rights: machine-wide
+/// keys (reg.exe only says "Error accessing the registry"), or access denied on a path.
+fn restore_needs_admin(item: &Item, error: &str) -> bool {
+    if item.kind == ItemKind::RegistryKey {
+        return item.target.to_ascii_uppercase().starts_with("HKLM\\");
+    }
+    error.contains("os error 5")
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -180,6 +235,12 @@ pub fn undo(session: &mut Session) -> Result<UndoReport, String> {
                 item.restored = true;
                 report.restored += 1;
             }
+            // Putting back an HKLM key or a Program Files folder needs the same rights
+            // removing it did.
+            Err(e) if !crate::system::is_elevated() && restore_needs_admin(item, &e) => report.errors.push(format!(
+                "{}: needs administrator rights. Run Wipe as administrator and undo again",
+                item.target
+            )),
             Err(e) => report.errors.push(e),
         }
     }
@@ -206,5 +267,31 @@ fn restore_item(
             report.skipped_files += r.skipped;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Long Dark case: an HKLM uninstall entry while Wipe is not elevated. The check
+    /// only opens things; it never deletes.
+    #[test]
+    fn admin_only_targets_are_found_before_anything_is_touched() {
+        let elevated = crate::system::is_elevated();
+        let hklm = Target::RegistryKey(
+            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\WipeTestMissing".into(),
+        );
+        let program_files =
+            Target::Path(PathBuf::from(std::env::var("ProgramFiles").unwrap()).join("Common Files"));
+        assert_eq!(needs_admin(&hklm), !elevated);
+        assert_eq!(needs_admin(&program_files), !elevated);
+
+        let own = std::env::temp_dir().join(format!("wipe-admin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&own).unwrap();
+        assert!(!needs_admin(&Target::Path(own.clone())));
+        std::fs::remove_dir(&own).unwrap();
+        assert!(!needs_admin(&Target::Path(own)), "a missing path is not 'denied'");
+        assert!(!needs_admin(&Target::RegistryKey(r"HKCU\SOFTWARE\WipeTestMissing\Child".into())));
     }
 }

@@ -69,6 +69,11 @@ All notable changes to Wipe are listed here. The format follows
   possible leftovers; sheets grow out of the button that opened them over a blurred
   backdrop; space freed and app totals count up; toasts slide in at the bottom right.
   Reduced motion is respected.
+- Running without administrator rights (as in `npm run tauri dev`): leftovers that
+  Windows protects, such as `HKLM` keys and Program Files folders, are found before
+  anything is touched, shown greyed out with "Needs administrator rights" and left
+  unchecked, instead of failing at the end with "Access is denied". The uninstall sheet
+  says when Wipe is not running as administrator, and Undo explains the same.
 
 ### Changed
 

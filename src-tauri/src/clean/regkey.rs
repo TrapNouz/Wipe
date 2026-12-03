@@ -61,6 +61,17 @@ impl KeyPath {
                 .is_ok()
     }
 
+    /// True when Windows refuses the access [`delete_tree`](Self::delete_tree) needs
+    /// (an `HKLM` key without administrator rights). A missing key is not "denied".
+    pub fn delete_denied(&self) -> bool {
+        let Some((parent, _)) = self.sub.rsplit_once('\\') else {
+            return false;
+        };
+        self.root()
+            .open_subkey_with_flags(parent, KEY_ALL_ACCESS | KEY_WOW64_64KEY)
+            .is_err_and(|e| e.raw_os_error() == Some(5))
+    }
+
     /// Delete the key and everything below it.
     pub fn delete_tree(&self) -> Result<(), String> {
         let (parent, name) = self

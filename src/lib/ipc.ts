@@ -125,6 +125,8 @@ export interface Finding {
   sizeBytes: number;
   /** In the user's own folders (Documents, Pictures…). Always Risky. */
   userData: boolean;
+  /** Wipe runs without administrator rights and Windows would refuse to remove it. */
+  needsAdmin: boolean;
 }
 
 /** Mirrors `scan::ScanProgress`. `found` counts candidates before the safety check. */

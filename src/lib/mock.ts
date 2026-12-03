@@ -225,7 +225,7 @@ export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) 
   const app = s.appName;
   const pub = s.publisher ?? "its publisher";
   const user = "C:\\Users\\Alex";
-  const rows: Omit<Finding, "id">[] = [
+  const rows: Omit<Finding, "id" | "needsAdmin">[] = [
     {
       kind: "folder",
       target: `C:\\Program Files\\${app}`,
@@ -291,7 +291,8 @@ export async function mockScan(sessionId: string, onProgress: (p: ScanProgress) 
       userData: false,
     },
   ];
-  const findings = rows.map((r, i) => ({ ...r, id: `f${i + 1}` }));
+  // The browser preview acts like Wipe without administrator rights: HKLM is off limits.
+  const findings = rows.map((r, i) => ({ ...r, needsAdmin: r.target.startsWith("HKLM"), id: `f${i + 1}` }));
   scans.set(sessionId, findings);
   return findings;
 }

@@ -2,7 +2,8 @@
 //
 //   npm run release 0.2.0
 //
-// 1. Checks the working tree is clean, the version is newer and the tag is free.
+// 1. Checks the working tree is clean, the version is newer (or, for the very first
+//    release, the current one) and the tag is free.
 // 2. Sets the version everywhere (scripts/version.mjs).
 // 3. Turns CHANGELOG.md's [Unreleased] section into [0.2.0] - <today>, with a new empty
 //    [Unreleased] above it.
@@ -42,7 +43,12 @@ const newer = (a, b) => {
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
   return false;
 };
-if (!newer(version, current)) fail(`${version} is not newer than the current version, ${current}.`);
+// The first release may ship the version the project already has; after that, each one
+// must be newer.
+const firstRelease = !run("git", ["tag", "--list", "v*"]);
+const sameAsCurrent = !newer(version, current) && !newer(current, version);
+if (!newer(version, current) && !(firstRelease && sameAsCurrent))
+  fail(`${version} is not newer than the current version, ${current}.`);
 
 // The changelog needs notes for this release: checked before anything changes.
 const changelogPath = join(root, "CHANGELOG.md");

@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { useQuery } from "@tanstack/react-query";
 import {
+  inTauri,
   ipc,
   type CleanReport,
   type Finding,
@@ -35,6 +37,7 @@ const STOP_WAITING_AFTER_MS = 8000;
  */
 export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (changed: boolean) => void }) {
   const { settings } = useSettings();
+  const info = useQuery({ queryKey: ["system-info"], queryFn: ipc.systemInfo, enabled: inTauri });
   const navigate = useNavigate();
   const [stage, setStage] = useState<Stage>("confirm");
   const [phase, setPhase] = useState<UninstallPhase | null>(null);
@@ -132,6 +135,7 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
           {stage === "confirm" && (
             <Confirm
               app={app}
+              notElevated={info.data?.isElevated === false}
               restorePoint={settings?.createRestorePoint ?? true}
               dryRun={settings?.dryRun ?? false}
               onCancel={() => onClose(false)}
@@ -222,12 +226,15 @@ function Header({ app, title, children }: { app: InstalledApp; title: string; ch
 
 function Confirm({
   app,
+  notElevated,
   restorePoint,
   dryRun,
   onCancel,
   onConfirm,
 }: {
   app: InstalledApp;
+  /** Wipe runs without administrator rights (a development build). */
+  notElevated: boolean;
   restorePoint: boolean;
   dryRun: boolean;
   onCancel: () => void;
@@ -254,6 +261,13 @@ function Confirm({
           <Note>
             <AlertIcon size={16} className="text-warning" />
             Dry run is on: nothing will be changed
+          </Note>
+        )}
+        {notElevated && (
+          <Note>
+            <AlertIcon size={16} className="shrink-0 text-warning" />
+            Wipe isn't running as administrator, so it can't make a restore point or remove
+            leftovers Windows protects
           </Note>
         )}
       </div>

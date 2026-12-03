@@ -47,8 +47,9 @@ export function LeftoverReview({
   onClean: (ids: string[], confirmed: string[]) => void;
 }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(
-    () => new Set(findings.filter((f) => f.tier !== "risky").map((f) => f.id)),
+    () => new Set(findings.filter((f) => f.tier !== "risky" && !f.needsAdmin).map((f) => f.id)),
   );
+  const adminOnly = findings.filter((f) => f.needsAdmin).length;
   const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set());
   const [asking, setAsking] = useState<string | null>(null);
   const [askLarge, setAskLarge] = useState(false);
@@ -57,6 +58,7 @@ export function LeftoverReview({
   const bytes = chosen.reduce((sum, f) => sum + f.sizeBytes, 0);
 
   const toggle = (f: Finding, on: boolean) => {
+    if (on && f.needsAdmin) return;
     if (on && f.tier === "risky" && !confirmed.has(f.id)) {
       setAsking(f.id);
       return;
@@ -82,6 +84,15 @@ export function LeftoverReview({
 
   return (
     <>
+      {adminOnly > 0 && (
+        <p className="mb-3 flex items-start gap-2 rounded-[10px] bg-warning/10 px-3 py-2 text-[12px] leading-snug">
+          <AlertIcon size={15} className="mt-px shrink-0 text-warning" />
+          <span>
+            Wipe isn't running as administrator, so it can't remove {pluralize(adminOnly, "item")} below. Run Wipe as
+            administrator to remove {adminOnly === 1 ? "it" : "them"} too.
+          </span>
+        </p>
+      )}
       <div className="-mx-6 max-h-[52vh] overflow-y-auto px-6">
         {tiers.map((t) => {
           const items = findings.filter((f) => f.tier === t.tier);
@@ -246,7 +257,12 @@ function Row({
   return (
     <li className="border-b border-separator last:border-b-0">
       <div className="flex items-center gap-3 px-3 py-2.5">
-        <Checkbox checked={checked} onChange={onToggle} ariaLabel={`Remove ${f.target}`} />
+        <Checkbox
+          checked={checked}
+          onChange={onToggle}
+          disabled={f.needsAdmin}
+          ariaLabel={f.needsAdmin ? `${f.target} needs administrator rights` : `Remove ${f.target}`}
+        />
         <Icon size={17} className="shrink-0 text-label-2" />
         <div className="min-w-0 flex-1" title={f.target}>
           <div className="flex min-w-0 text-[12.5px]">
@@ -256,7 +272,10 @@ function Row({
             </span>
             <span className="shrink-0 font-medium">{name}</span>
           </div>
-          <div className="mt-0.5 truncate text-[11.5px] text-label-2">{f.reason}</div>
+          <div className="mt-0.5 truncate text-[11.5px] text-label-2">
+            {f.needsAdmin ? <span className="text-warning">Needs administrator rights · </span> : null}
+            {f.reason}
+          </div>
         </div>
         {f.kind !== "registryKey" && (
           <span className="shrink-0 text-[12px] tabular-nums text-label-2">{formatBytes(f.sizeBytes)}</span>
