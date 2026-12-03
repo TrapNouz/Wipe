@@ -1,6 +1,6 @@
 [package]
 name = "wipe"
-version = "0.2.1"
+version = "0.3.0"
 description = "Uninstall Windows apps and remove every trace they leave behind."
 authors = ["TrapNouz"]
 license = "MIT"
