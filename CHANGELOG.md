@@ -6,6 +6,8 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-03
+
 ### Added
 
 - The leftover scan finds the app's event log sources
