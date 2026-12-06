@@ -6,6 +6,8 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-06
+
 ### Added
 
 - Before an uninstall, Wipe checks whether the app is open (any program running from
