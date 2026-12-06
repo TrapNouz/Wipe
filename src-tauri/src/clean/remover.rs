@@ -11,7 +11,7 @@ use super::guard::{Guard, Target};
 use super::log::audit;
 use super::regkey::KeyPath;
 use super::session::{Item, ItemKind, Session};
-use super::{backup, firewall, regvalue, service, tasks, unlock};
+use super::{backup, firewall, regvalue, running, service, tasks, unlock};
 use crate::time;
 
 /// Why an item is left alone when Wipe runs without administrator rights. The UI looks
@@ -90,6 +90,8 @@ impl<'a> Remover<'a> {
     /// Remove a portable app's own folder. On the drive of Wipe's backups it is moved
     /// into the backup instead of packed: instant and no extra space, even for a 50 GB
     /// game. Elsewhere it is packed like any other folder.
+    /// A program still running from it is refused (the uninstall sheet offers to close
+    /// it first, see `commands::uninstall::close_app`).
     pub fn remove_app_folder(&mut self, folder: &Path) -> Result<(), String> {
         self.remove_with(&Target::Path(folder.to_path_buf()), false, true)
     }
@@ -108,9 +110,9 @@ impl<'a> Remover<'a> {
             return Err(reason);
         }
         if let Target::Path(path) = target
-            && let Some(file) = file_in_use(path)
+            && let Some(what) = in_use(path)
         {
-            let reason = format!("In use by a running program ({})", file.display());
+            let reason = format!("In use by a running program ({what})");
             audit(&id, "skipped", &shown, Err(&reason))?;
             return Err(reason);
         }
@@ -255,8 +257,17 @@ impl<'a> Remover<'a> {
 /// Windows' "another program has this file open" error.
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
-/// The first file under `path` that a running program has open, if any. Checked before
-/// anything is backed up or deleted, so a folder is not left half removed.
+/// What keeps `path` from being removed, if anything: a program running from it, or a
+/// file a running program has open. Checked before anything is backed up or deleted, so
+/// a folder is not left half removed.
+fn in_use(path: &Path) -> Option<String> {
+    if let Some(p) = running::inside(path).first() {
+        return Some(p.name());
+    }
+    file_in_use(path).map(|f| f.display().to_string())
+}
+
+/// The first file under `path` that a running program has open, if any.
 fn file_in_use(path: &Path) -> Option<PathBuf> {
     use std::os::windows::fs::OpenOptionsExt;
     WalkDir::new(path)

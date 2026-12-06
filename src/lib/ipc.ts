@@ -109,6 +109,14 @@ export interface HistoryEntry extends Session {
   backupBytes: number;
 }
 
+/** A program running from an app's folder. */
+export interface RunningProgram {
+  pid: number;
+  /** File name, as Task Manager shows it (`wsmd.exe`). */
+  name: string;
+  path: string;
+}
+
 export interface UndoResult {
   session: Session;
   /** `notBackedUp`: removed items without a backup, which stay removed. */
@@ -208,6 +216,14 @@ export const ipc = {
     channel.onmessage = onProgress;
     return invoke<Session>("uninstall_app", { id, onProgress: channel });
   },
+
+  /** Programs running from the app's folder (the app itself, a background process). */
+  appRunning: async (id: string): Promise<RunningProgram[]> =>
+    useMock ? (await mock()).mockAppRunning(id) : invoke<RunningProgram[]>("app_running", { id }),
+
+  /** Close the programs running from the app's folder; fails naming any still open. */
+  closeApp: async (id: string): Promise<void> =>
+    useMock ? (await mock()).mockCloseApp(id) : invoke<void>("close_app", { id }),
 
   /** Stop waiting for the running uninstaller (it stays open). */
   stopWaiting: async (): Promise<void> =>

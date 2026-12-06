@@ -9,6 +9,7 @@ pub mod regkey;
 pub mod regvalue;
 pub mod remover;
 pub mod restore;
+pub mod running;
 pub mod service;
 pub mod session;
 pub mod tasks;

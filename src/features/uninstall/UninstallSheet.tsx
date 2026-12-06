@@ -7,6 +7,7 @@ import {
   type CleanReport,
   type Finding,
   type InstalledApp,
+  type RunningProgram,
   type ScanProgress,
   type Session,
   type UninstallPhase,
@@ -96,6 +97,30 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
       });
   };
 
+  // Is the app open? Checked while the confirm step shows, so closing it by hand is seen too.
+  const dryRun = settings?.dryRun ?? false;
+  const running = useQuery({
+    queryKey: ["app-running", app.id],
+    queryFn: () => ipc.appRunning(app.id),
+    enabled: stage === "confirm" && !dryRun,
+    refetchInterval: 2000,
+  });
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  /** The user asked Wipe to close the app: close it, then uninstall. */
+  const closeAndStart = () => {
+    setClosing(true);
+    setCloseError(null);
+    ipc
+      .closeApp(app.id)
+      .then(start)
+      .catch((e: unknown) => {
+        setCloseError(String(e));
+        void running.refetch();
+      })
+      .finally(() => setClosing(false));
+  };
+
   const act = (fn: () => Promise<Session>, then: (s: Session) => void = setSession) => {
     setWorking(true);
     setError(null);
@@ -171,10 +196,14 @@ export function UninstallSheet({ app, onClose }: { app: InstalledApp; onClose: (
               app={app}
               notElevated={info.data?.isElevated === false}
               restorePoint={settings?.createRestorePoint ?? true}
-              dryRun={settings?.dryRun ?? false}
+              dryRun={dryRun}
               backups={keep !== "never"}
+              running={dryRun ? [] : (running.data ?? [])}
+              closing={closing}
+              closeError={closeError}
               onCancel={() => onClose(false)}
               onConfirm={start}
+              onCloseAndConfirm={closeAndStart}
             />
           )}
           {stage === "running" && (
@@ -276,8 +305,12 @@ function Confirm({
   restorePoint,
   dryRun,
   backups,
+  running,
+  closing,
+  closeError,
   onCancel,
   onConfirm,
+  onCloseAndConfirm,
 }: {
   app: InstalledApp;
   /** Wipe runs without administrator rights (a development build). */
@@ -286,10 +319,21 @@ function Confirm({
   dryRun: boolean;
   /** False when Settings turns backups off. */
   backups: boolean;
+  /** Programs running from the app's folder: the app must be closed first. */
+  running: RunningProgram[];
+  closing: boolean;
+  /** Why closing the app failed. */
+  closeError: string | null;
   onCancel: () => void;
   onConfirm: () => void;
+  onCloseAndConfirm: () => void;
 }) {
   const portable = app.source === "portable";
+  const open = running.length > 0;
+  const names = [...new Set(running.map((p) => p.name))];
+  // A program Wipe couldn't close stops a folder removal, but an uninstaller may still
+  // manage (or ask the user itself), so it can be run anyway.
+  const anyway = open && closeError !== null && !portable;
   return (
     <>
       <Header app={app} title={`Uninstall ${app.name}?`}>
@@ -297,7 +341,7 @@ function Confirm({
           {portable ? (
             <>
               {app.name} has no uninstaller, so Wipe removes its folder
-              {app.sizeBytes ? ` (${formatBytes(app.sizeBytes)})` : ""}. Close the app first.
+              {app.sizeBytes ? ` (${formatBytes(app.sizeBytes)})` : ""}.
             </>
           ) : (
             <>
@@ -313,6 +357,29 @@ function Confirm({
         )}
       </Header>
       <div className="mt-5 flex flex-col gap-2">
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              key="open"
+              role="status"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto", transition: spring.smooth }}
+              exit={{ opacity: 0, height: 0, transition: spring.snappy }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-start gap-2.5 rounded-[10px] bg-warning/10 px-3 py-2.5 text-left text-[12.5px] leading-snug">
+                <AlertIcon size={16} className="mt-px shrink-0 text-warning" />
+                <span>
+                  <span className="font-semibold">{app.name} is open</span>
+                  <span className="text-label-2"> ({names.join(", ")})</span>. Close it before
+                  uninstalling, or let Wipe close it: windows are asked to close so you can save,
+                  background programs are ended.
+                  {closeError && <span className="mt-1 block text-danger select-text">{closeError}</span>}
+                </span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <Note>
           <ShieldIcon
             size={16}
@@ -345,11 +412,22 @@ function Confirm({
         )}
       </div>
       <div className="mt-6 flex gap-2.5">
-        <Button wide onClick={onCancel} autoFocus>
+        <Button wide onClick={onCancel} disabled={closing} autoFocus>
           Cancel
         </Button>
-        <Button wide variant="destructive" onClick={onConfirm} layoutId={UNINSTALL_ACTION}>
-          {dryRun ? "Run dry run" : "Uninstall"}
+        {anyway && (
+          <Button wide onClick={onConfirm} disabled={closing}>
+            Uninstall anyway
+          </Button>
+        )}
+        <Button
+          wide
+          variant="destructive"
+          onClick={open ? onCloseAndConfirm : onConfirm}
+          disabled={closing}
+          layoutId={UNINSTALL_ACTION}
+        >
+          {closing ? "Closing…" : dryRun ? "Run dry run" : open ? (anyway ? "Try again" : "Close and uninstall") : "Uninstall"}
         </Button>
       </div>
     </>

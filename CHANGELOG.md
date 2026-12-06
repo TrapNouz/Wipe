@@ -6,6 +6,18 @@ All notable changes to Wipe are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Before an uninstall, Wipe checks whether the app is open (any program running from
+  its folder, such as a background process) and says so. "Close and uninstall" closes it
+  first: windows are asked to close so you can save, background programs are ended.
+
+### Fixed
+
+- Removing a folder that a running program was started from no longer fails part way
+  with "access is denied": Wipe now sees the program before touching anything and names
+  it.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

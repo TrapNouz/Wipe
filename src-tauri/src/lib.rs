@@ -37,6 +37,8 @@ pub fn run() {
             commands::apps::measure_sizes,
             commands::uninstall::uninstall_app,
             commands::uninstall::uninstall_stop_waiting,
+            commands::uninstall::app_running,
+            commands::uninstall::close_app,
             commands::uninstall::uninstall_recheck,
             commands::uninstall::remove_leftover_entry,
             commands::scan::scan_leftovers,

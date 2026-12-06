@@ -8,6 +8,7 @@ import type {
   Finding,
   HistoryEntry,
   InstalledApp,
+  RunningProgram,
   ScanProgress,
   Session,
   Settings,
@@ -105,6 +106,25 @@ export async function mockSetSettings(value: Settings): Promise<Settings> {
 
 export async function mockStopWaiting(): Promise<void> {
   stop = true;
+}
+
+/** "Driftwood Player" is open (with a background helper) until Wipe closes it. */
+const openApp = `mock:${names.findIndex(([n]) => n === "Driftwood Player")}`;
+let openAppClosed = false;
+
+export async function mockAppRunning(id: string): Promise<RunningProgram[]> {
+  await sleep(150);
+  if (id !== openApp || openAppClosed) return [];
+  const dir = "C:\\Program Files\\Driftwood Player";
+  return [
+    { pid: 4242, name: "Driftwood.exe", path: `${dir}\\Driftwood.exe` },
+    { pid: 4243, name: "driftwood-helper.exe", path: `${dir}\\bin\\driftwood-helper.exe` },
+  ];
+}
+
+export async function mockCloseApp(id: string): Promise<void> {
+  await sleep(900);
+  if (id === openApp) openAppClosed = true;
 }
 
 export async function mockScanByName(name: string, publisher: string | null): Promise<Session> {

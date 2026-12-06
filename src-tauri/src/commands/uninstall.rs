@@ -5,6 +5,8 @@ use tauri::ipc::Channel;
 
 use crate::apps::state::AppsState;
 use crate::clean::session::Session;
+use crate::clean::{log, running};
+use crate::paths;
 use crate::settings::SettingsState;
 use crate::uninstall::{self, Phase, UninstallControl};
 
@@ -43,6 +45,68 @@ pub async fn uninstall_app(
     })
     .await
     .map_err(|e| format!("The uninstall stopped unexpectedly: {e}"))?
+}
+
+/// A program running from an app's folder.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningProgram {
+    pid: u32,
+    name: String,
+    path: String,
+}
+
+/// The app's folder, when it is narrow enough to say "this program belongs to the app"
+/// (never a whole drive, Program Files or a user folder).
+fn app_folder(apps: &AppsState, id: &str) -> Option<std::path::PathBuf> {
+    let folder = apps.get(id)?.install_location?;
+    (folder.is_dir() && !paths::is_too_broad(&folder, &paths::broad_folders())).then_some(folder)
+}
+
+/// The programs running from the app's folder: the app itself, its tray icon or
+/// background process. Checked before an uninstall, so the user can close them first.
+#[tauri::command]
+pub async fn app_running(
+    id: String,
+    apps: State<'_, AppsState>,
+) -> Result<Vec<RunningProgram>, String> {
+    let Some(folder) = app_folder(&apps, &id) else {
+        return Ok(Vec::new());
+    };
+    spawn_blocking(move || {
+        running::inside(&folder)
+            .into_iter()
+            .map(|p| RunningProgram {
+                pid: p.pid,
+                name: p.name(),
+                path: p.exe.display().to_string(),
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Close the programs running from the app's folder, when the user asked to. Windows
+/// are asked to close (the app can save); programs without a window are ended. Fails,
+/// naming them, if any are still running.
+#[tauri::command]
+pub async fn close_app(id: String, apps: State<'_, AppsState>) -> Result<(), String> {
+    let folder = app_folder(&apps, &id).ok_or("Wipe doesn't know where this app runs from")?;
+    spawn_blocking(move || {
+        let result = running::close_all(&folder);
+        if let Ok(closed) = &result {
+            for p in closed {
+                log::audit(&id, "close-program", &p.exe.to_string_lossy(), Ok(()))?;
+            }
+        }
+        if let Err(e) = &result {
+            log::audit(&id, "close-program", &folder.to_string_lossy(), Err(e.as_str()))?;
+        }
+        result.map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Stop waiting for the running uninstaller. It is not closed.
